@@ -47,10 +47,14 @@ và được Prime nghiệm thu/readback, release ownership, về SLEEPING/Idle 
 **Không chờ toàn bộ Worker đang ACTIVE xong cùng đợt** mới tái giao; các Worker
 còn lại tiếp tục công việc hiện tại. Prime duy trì queue và ownership theo
 từng nhiệm vụ, không giao trùng, không vượt pool NORMAL/SPECIAL. Đối với
-**STEP 4 NEW**, refresh/readback trạng thái sau **từng** Worker báo kết quả
-trước khi giao bài tiếp theo, theo `STEP_4_NEW.md §2`. Quy tắc này không bỏ
-qua các phase/barrier phụ thuộc bắt buộc của STEP khác và không cho phép
-checkpoint khi vẫn còn Worker ACTIVE, PENDING hoặc BLOCKER.
+**STEP 4 NEW**, **không** chạy `refresh_menu_status.py` sau từng Worker báo
+kết quả trong lúc rolling dispatch (Prime xác minh `.md`/`<lesson>.yml` rồi cập nhật
+ledger bộ nhớ và giao tiếp bài `PENDING`); chỉ chạy `refresh_menu_status.py` khi
+**preflight/resume/restart** và **một lần ở cuối STEP 4** (kèm `--verify`) theo
+`STEP_4_NEW.md`. **Kết thúc STEP 4 NEW là DỪNG (END) — Prime tuyệt đối không tự ý
+chuyển sang STEP 5 NEW, STEP 6 NEW hay bất kỳ STEP nào khác** nếu người dùng chưa
+yêu cầu. Quy tắc này không bỏ qua các phase/barrier phụ thuộc bắt buộc của STEP khác
+và không cho phép checkpoint khi vẫn còn Worker ACTIVE, PENDING hoặc BLOCKER.
 
 1. **Giao việc cho worker KHÔNG đồng nghĩa STEP đã hoàn thành.** Prime tuyệt đối không kết thúc phiên/chốt câu trả lời chỉ vì đã giao xong đợt việc đầu tiên (ví dụ giao cho 3 worker). Prime giữ trách nhiệm điều phối cho đến khi **toàn bộ phạm vi STEP được xử lý và xác minh**.
 2. Trước khi giao, Prime lập danh sách đầy đủ các đơn vị công việc phải xử lý (module, chương, bài hoặc hạng mục tùy STEP), xác định đơn vị đã hoàn thành, còn thiếu, đang chạy, `BLOCKER`/`FAILED` và worker chịu trách nhiệm. Không chỉ lập kế hoạch cho số đơn vị vừa đủ lấp đầy pool ban đầu.

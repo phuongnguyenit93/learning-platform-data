@@ -16,10 +16,13 @@ lượt giao bài**. Không gửi file metadata, không yêu cầu Worker tự �
 **STEP 4 NEW không PREPARE lại file, không dùng Google Sheets, không gọi Gradle,
 không tạo rowXX/manifest hay nội dung Summary.** Chỉ giao Worker viết
 Markdown cho từng bài, sau đó cập nhật `status: WRITTEN` trong YAML của bài.
-Prime đọc bảng tổng hợp sau `refresh_menu_status.py` để giao tiếp/khôi phục;
-cuối STEP xác minh mọi bài đã được viết ở mức kỹ thuật. QA Knowledge chuyên sâu
-là STEP 6 NEW. **STEP 5 NEW có thể tạo Quiz, Interview và Case Study ngay sau
-STEP 3 NEW, song song với STEP 4 NEW**; cả hai phải QA PASS trước STEP 6 NEW.
+Prime chỉ chạy `refresh_menu_status.py` khi **bắt đầu phiên / được resume /
+sau restart** để đồng bộ `menu-detail-status.yml` làm queue, và **một lần nữa
+ở cuối STEP 4** (kèm `--verify`) khi toàn bộ bài đã xong; **không chạy
+`refresh_menu_status.py` sau từng bài lẻ trong lúc rolling dispatch**. QA Knowledge
+chuyên sâu là STEP 6 NEW. Dù STEP 5 NEW theo thiết kế độc lập sau STEP 3 NEW,
+**trong phiên chạy STEP 4 NEW, kết thúc STEP 4 là DỪNG (END) — Prime tuyệt đối
+không được tự ý chuyển sang STEP 5 NEW, STEP 6 NEW hay STEP nào khác**.
 
 **Bộ STEP_4.md và worker/STEP_4_WORKER.md cũ giữ nguyên cho workflow legacy**.
 Khi chạy workflow NEW, các chỉ dẫn legacy về Sheet/J3/rowXX/Gradle không được
@@ -40,9 +43,11 @@ Khi chạy workflow NEW, các chỉ dẫn legacy về Sheet/J3/rowXX/Gradle khô
    nhiều dòng; giữ nguyên văn, không tự tóm tắt.
 3. Đảm bảo `script/module-generate/step3/generate_menu_detail.py` đã chạy: tồn tại `menu-detail-status.yml`,
    đủ chapter và đủ cặp `<slug>.yml` / `<slug>.md`.
-4. Trước khi giao việc, chạy refresh `--dry-run` để kiểm tra cấu trúc;
-   chạy refresh thật nếu cần đồng bộ lại tiến độ sau các Worker trước đó.
-   Không tự reset bài đã viết.
+4. **Chỉ lúc bắt đầu phiên, khi được resume hoặc sau khi Prime restart:**
+   chạy refresh `--dry-run` để kiểm tra cấu trúc, sau đó chạy refresh thật
+   nếu cần đồng bộ lại `menu-detail-status.yml` từ các `<lesson>.yml` trước đó
+   để lập queue `PENDING`. Không chạy refresh lại sau từng bài Worker hoàn thành
+   khi đang chạy liên tục; không tự reset bài đã viết.
 
 ## 1. Lệnh Python (chạy ở `learning-platform-data`)
 
@@ -57,10 +62,20 @@ python script/module-generate/step4/refresh_menu_status.py --module "module/plat
 python script/module-generate/step4/refresh_menu_status.py --module "module/platform/development/programming/paradigm/data-oriented" --lang vi --verify
 ```
 
-**Nguồn chuẩn status:** `<chapter>/<lesson>.yml`, trường `status`.
-`menu-detail-status.yml` là **bản tổng hợp dẫn xuất**, không phải nơi Worker
-sửa trực tiếp. Refresh giữ nguyên `slug`, `title`, thứ tự `childs`,
-format văn bản không liên quan và mọi file Markdown.
+**Phân biệt rõ `refresh_menu_status.py` và trạng thái module (`module-info.json`):**
+- **Nguồn chuẩn status từng bài:** `<chapter>/<lesson>.yml`, trường `status`.
+  `menu-detail-status.yml` chỉ là **bản tổng hợp dẫn xuất** trong `content/knowledge/<lang>/`;
+  `refresh_menu_status.py` **chỉ đồng bộ file tổng hợp này** và **không cập nhật**
+  `CURRENT_STEP.VALUE` trong `module-info.json`.
+- **Chỉ chạy `refresh_menu_status.py` vào 2 thời điểm:**
+  1. **Đầu phiên (preflight), khi được resume, hoặc sau restart:** đồng bộ lại tiến độ
+     từ `<lesson>.yml` để lập/khôi phục queue `PENDING`. **Không chạy lại sau mỗi bài lẻ**
+     khi Worker báo xong trong lúc rolling dispatch.
+  2. **Cuối STEP 4 (sau khi hết `PENDING` và hết Worker `ACTIVE`):** chạy refresh
+     cập nhật `menu-detail-status.yml` lần cuối rồi chạy `--verify`.
+
+Refresh giữ nguyên `slug`, `title`, thứ tự `childs`, format văn bản không liên quan
+và mọi file Markdown.
 
 - `status: ""` = bài chưa hoàn tất, dù .md đã có nội dung đang viết dở.
 - `status: WRITTEN` = Worker đã lưu Markdown thành công và readback.
@@ -77,8 +92,8 @@ format văn bản không liên quan và mọi file Markdown.
 
 ## 2. Prime điều phối Worker (một bài/lượt)
 
-Prime đọc lại `menu-detail-status.yml` sau refresh, lập queue tất cả
-`childs[].status == ""`, ánh xạ:
+Prime đọc `menu-detail-status.yml` sau lần refresh ở preflight / resume / restart,
+lập queue tất cả `childs[].status == ""` trong ledger bộ nhớ của Prime, ánh xạ:
 - Parent slug + vị trí chapter (bắt đầu từ 1): `1.overview/`.
 - Child slug trong bảng: `overview-001`.
 - Hai file đúng sở hữu: `1.overview/overview-001.yml`,
@@ -129,34 +144,46 @@ YAML bài tương ứng. Prime không giao cùng một bài cho hai Worker đang
 không tính .md khác trạng thái là đã xong; không tự QA/refactor nội dung chuyên
 môn trong STEP 4.
 
-**Sau từng Worker báo kết quả**, kể cả khi những Worker khác còn ACTIVE
-(hoặc khi Prime restart):
-1. Xác minh report, readback Markdown/status, cặp file có thật và Worker đã
-   release ownership. Nếu BLOCKER/FAILED, ghi nhận đúng bài và xử lý theo
-   bằng chứng; không coi Worker đó là SLEEPING sẵn sàng nhận việc.
-2. Prime chạy `script/module-generate/step4/refresh_menu_status.py` để đồng
-   bộ trạng thái tổng hợp và readback `menu-detail-status.yml`. Prime thực
-   hiện refresh tuần tự, không cho nhiều tiến trình cùng ghi bảng tổng hợp.
-3. Nếu Worker đã hoàn thành hợp lệ và đang SLEEPING/Idle, **giao ngay** một bài
-   `status: ""` chưa có owner cho Worker đó; giữ nguyên các bài Worker khác
-   đang ACTIVE. Không chờ đủ 3 Worker hay chờ cả đợt mới giao tiếp.
-4. Tiếp tục quy trình trên đến khi không còn bài PENDING chưa được giao;
-   xử lý BLOCKER theo từng bài, không reset hoặc overwrite bài có status khác rỗng.
+**Sau từng Worker báo kết quả** (trong lúc đang chạy bình thường):
+1. Xác minh report, readback Markdown và `status: WRITTEN` trong `<lesson>.yml`
+   của riêng bài đó, xác nhận cặp file có thật và Worker đã release ownership.
+   Nếu `BLOCKER`/`FAILED`, ghi nhận đúng bài và xử lý theo bằng chứng; không
+   coi Worker đó là `SLEEPING` sẵn sàng nhận việc.
+2. Cập nhật ledger trong bộ nhớ của Prime (`COMPLETED`/`PENDING`/`ACTIVE`).
+   **Không chạy `refresh_menu_status.py` sau mỗi bài lẻ** để tránh chạy lặp quá nhiều lần.
+   (Chỉ chạy lại `refresh_menu_status.py` một lần nếu Prime vừa được **resume** hoặc **restart**
+   cần đồng bộ lại `menu-detail-status.yml` trước khi giao tiếp.)
+3. Nếu Worker đã hoàn thành hợp lệ và đang `SLEEPING`/Idle, **giao ngay** một bài
+   `PENDING` chưa có owner cho Worker đó; giữ nguyên các bài Worker khác đang `ACTIVE`.
+   Không chờ đủ pool hay chờ cả đợt mới giao tiếp.
+4. Tiếp tục quy trình trên đến khi không còn bài `PENDING` chưa được giao;
+   xử lý `BLOCKER` theo từng bài, không reset hoặc overwrite bài có `status` khác rỗng.
 
-**Chỉ khi** không còn bài PENDING, **không còn Worker ACTIVE** và mọi bài đã
-được nghiệm thu, chạy `refresh_menu_status.py --verify`, readback các status
-và xác nhận **không còn worker ACTIVE/blocked**. Queue hết bài chưa giao nhưng
-vẫn còn Worker ACTIVE chưa được xem là hoàn tất. Báo:
-`MODULE_LOCATION`, `SERVICE_NAME`, `TOTAL`, `PENDING`, `WRITTEN`,
-`REFRESH`, `VERIFY`, `WORKER_OWNERSHIP`, `READBACK`, `BLOCKERS`.
+**Cuối STEP 4 — Chỉ khi** không còn bài `PENDING`, **không còn Worker `ACTIVE`**
+và mọi bài đã được nghiệm thu:
+1. Chạy **1 lần** `python script/module-generate/step4/refresh_menu_status.py --module <MODULE> --lang <lang>`
+   để đồng bộ `menu-detail-status.yml` từ toàn bộ `<lesson>.yml`.
+2. Chạy `python script/module-generate/step4/refresh_menu_status.py --module <MODULE> --lang <lang> --verify`,
+   readback `menu-detail-status.yml` và xác nhận **không còn worker `ACTIVE`/blocked**.
+   Queue hết bài chưa giao nhưng vẫn còn Worker `ACTIVE` chưa được xem là hoàn tất.
+3. Chỉ sau bước 2 PASS mới cập nhật `module-info.json.CURRENT_STEP.VALUE` của
+   đúng module (xem quy định checkpoint bên dưới).
+4. Báo: `MODULE_LOCATION`, `SERVICE_NAME`, `TOTAL`, `PENDING`, `WRITTEN`,
+   `REFRESH`, `VERIFY`, `WORKER_OWNERSHIP`, `READBACK`, `BLOCKERS`.
 
 **Không tự checkpoint** `master.json.CURRENT_STEP.VALUE` hoặc Google Sheets
 J3 theo luồng legacy; checkpoint của workflow NEW (nếu áp dụng) chỉ thao tác
-`module-info.json.CURRENT_STEP.VALUE` sau khi đủ gate và theo chỉ dẫn Prime
-được chốt. Nếu STEP 5 NEW đã PASS trước STEP 4, sau `--verify` PASS Prime
-phải kiểm tra lại các gate STEP 5 trước khi checkpoint `"5"`; không ghi lùi
-`CURRENT_STEP.VALUE`. Không commit, push,
-publish, import Oracle, chạy STEP 5 cũ hoặc xóa dữ liệu.
+`module-info.json.CURRENT_STEP.VALUE` sang `"4"` sau khi đủ gate ở cuối STEP 4
+và theo chỉ dẫn Prime được chốt. Nếu STEP 5 NEW đã PASS trước STEP 4, sau `--verify`
+PASS Prime phải kiểm tra lại các gate STEP 5 trước khi giữ/checkpoint `"5"`; không
+ghi lùi `CURRENT_STEP.VALUE`. Không commit, push, publish, import Oracle, chạy
+STEP 5 cũ hoặc xóa dữ liệu.
+
+**QUY TẮC DỪNG BẮT BUỘC — HẾT STEP 4 LÀ END:**
+Sau khi hoàn tất STEP 4 NEW (`--verify` PASS, cập nhật `module-info.json` nếu áp
+dụng và báo cáo kết quả cho người dùng), **Prime PHẢI DỪNG HOÀN TOÀN (END)**.
+**Tuyệt đối KHÔNG được tự ý chuyển sang `STEP 5 NEW`, `STEP 6 NEW` hay bất kỳ
+STEP nào khác** khi chưa có yêu cầu rõ ràng từ người dùng ở lượt lệnh mới.
 
 ## 3. Nguồn chuẩn SPECIAL_NOTE
 
