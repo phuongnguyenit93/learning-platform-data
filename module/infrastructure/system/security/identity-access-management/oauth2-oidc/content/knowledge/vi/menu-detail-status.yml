@@ -4,7 +4,7 @@ menu:
   childs:
   - slug: overview-001
     title: OAuth 2.0 là gì và bài toán ủy quyền truy cập
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -13,7 +13,7 @@ menu:
     summary: ''
   - slug: overview-002
     title: OpenID Connect là gì và lớp xác thực bổ sung trên OAuth
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -22,7 +22,7 @@ menu:
     summary: ''
   - slug: overview-003
     title: Vì sao không chia sẻ mật khẩu người dùng với ứng dụng bên thứ ba
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -31,7 +31,7 @@ menu:
     summary: ''
   - slug: overview-004
     title: Đăng nhập liên kết, SSO và truy cập API khác nhau thế nào
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -40,7 +40,7 @@ menu:
     summary: ''
   - slug: overview-005
     title: OAuth không tự định nghĩa cách người dùng đăng nhập
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -49,7 +49,7 @@ menu:
     summary: ''
   - slug: overview-006
     title: OAuth 2.0, OIDC, JWT và SAML trong cùng bức tranh
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -58,7 +58,7 @@ menu:
     summary: ''
   - slug: overview-007
     title: Những vấn đề giao thức giải quyết và phần ứng dụng vẫn phải chịu trách nhiệm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -67,7 +67,7 @@ menu:
     summary: ''
   - slug: overview-008
     title: Thuật ngữ và lộ trình học từ luồng cơ bản đến bảo mật nâng cao
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -79,7 +79,7 @@ menu:
   childs:
   - slug: roles-and-boundaries-001
     title: Resource owner và tài nguyên được bảo vệ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -88,7 +88,7 @@ menu:
     summary: ''
   - slug: roles-and-boundaries-002
     title: Client và ứng dụng yêu cầu quyền truy cập
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -97,7 +97,7 @@ menu:
     summary: ''
   - slug: roles-and-boundaries-003
     title: Authorization server và resource server
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -106,7 +106,7 @@ menu:
     summary: ''
   - slug: roles-and-boundaries-004
     title: OpenID Provider và Relying Party trong OIDC
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -115,7 +115,7 @@ menu:
     summary: ''
   - slug: roles-and-boundaries-005
     title: User agent, trình duyệt và kênh giao tiếp phía sau
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -124,7 +124,7 @@ menu:
     summary: ''
   - slug: roles-and-boundaries-006
     title: Người dùng, ứng dụng và tài khoản dịch vụ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -133,7 +133,7 @@ menu:
     summary: ''
   - slug: roles-and-boundaries-007
     title: Ranh giới tin cậy giữa client, provider và API
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -142,7 +142,7 @@ menu:
     summary: ''
   - slug: roles-and-boundaries-008
     title: Luồng chuyển hướng khác với lời gọi server-to-server
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -151,7 +151,7 @@ menu:
     summary: ''
   - slug: roles-and-boundaries-009
     title: Xác thực người dùng khác xác thực client
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -160,7 +160,7 @@ menu:
     summary: ''
   - slug: roles-and-boundaries-010
     title: Phân biệt bằng chứng danh tính, quyền được cấp và phiên ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -172,7 +172,7 @@ menu:
   childs:
   - slug: client-registration-001
     title: Public client và confidential client theo khả năng giữ bí mật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -181,7 +181,7 @@ menu:
     summary: ''
   - slug: client-registration-002
     title: Web server, SPA, native app và workload tự động
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -190,7 +190,7 @@ menu:
     summary: ''
   - slug: client-registration-003
     title: Client ID khác client secret
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -199,7 +199,7 @@ menu:
     summary: ''
   - slug: client-registration-004
     title: Đăng ký redirect URI và post-logout redirect URI
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -208,7 +208,7 @@ menu:
     summary: ''
   - slug: client-registration-005
     title: Grant type, response type và phương thức xác thực client
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -217,7 +217,7 @@ menu:
     summary: ''
   - slug: client-registration-006
     title: Đăng ký tĩnh và dynamic client registration
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -226,7 +226,7 @@ menu:
     summary: ''
   - slug: client-registration-007
     title: Quyền quản trị cấu hình client và vòng đời đăng ký
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -235,7 +235,7 @@ menu:
     summary: ''
   - slug: client-registration-008
     title: Tách client giữa môi trường và loại ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -244,7 +244,7 @@ menu:
     summary: ''
   - slug: client-registration-009
     title: Xoay credential client và xử lý khi bị lộ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -253,7 +253,7 @@ menu:
     summary: ''
   - slug: client-registration-010
     title: Giới hạn của việc nhúng client secret trong ứng dụng phân phối cho người dùng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -265,7 +265,7 @@ menu:
   childs:
   - slug: endpoints-and-metadata-001
     title: Authorization endpoint, token endpoint và resource endpoint
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -274,7 +274,7 @@ menu:
     summary: ''
   - slug: endpoints-and-metadata-002
     title: UserInfo, revocation, introspection và end-session endpoint
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -283,7 +283,7 @@ menu:
     summary: ''
   - slug: endpoints-and-metadata-003
     title: Authorization server metadata và OIDC discovery
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -292,7 +292,7 @@ menu:
     summary: ''
   - slug: endpoints-and-metadata-004
     title: Issuer và việc ràng buộc cấu hình với provider tin cậy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -301,7 +301,7 @@ menu:
     summary: ''
   - slug: endpoints-and-metadata-005
     title: JWKS URI và khóa xác minh
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -310,7 +310,7 @@ menu:
     summary: ''
   - slug: endpoints-and-metadata-006
     title: 'Các khả năng được công bố: grant, response, scope và auth method'
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -319,7 +319,7 @@ menu:
     summary: ''
   - slug: endpoints-and-metadata-007
     title: TLS, hostname và kiểm tra chứng thư
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -328,7 +328,7 @@ menu:
     summary: ''
   - slug: endpoints-and-metadata-008
     title: Không tin discovery hoặc endpoint tùy ý do đầu vào không tin cậy chỉ định
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -337,7 +337,7 @@ menu:
     summary: ''
   - slug: endpoints-and-metadata-009
     title: Cache metadata, thay đổi cấu hình và lỗi provider
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -346,7 +346,7 @@ menu:
     summary: ''
   - slug: endpoints-and-metadata-010
     title: Khác biệt giữa chuẩn công khai với hành vi riêng của nhà cung cấp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -358,7 +358,7 @@ menu:
   childs:
   - slug: tokens-and-codes-001
     title: Authorization code và đặc tính ngắn hạn, dùng một lần
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -367,7 +367,7 @@ menu:
     summary: ''
   - slug: tokens-and-codes-002
     title: Access token và quyền truy cập resource server
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -376,7 +376,7 @@ menu:
     summary: ''
   - slug: tokens-and-codes-003
     title: Refresh token và khả năng nhận access token mới
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -385,7 +385,7 @@ menu:
     summary: ''
   - slug: tokens-and-codes-004
     title: ID token và bằng chứng xác thực dành cho client
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -394,7 +394,7 @@ menu:
     summary: ''
   - slug: tokens-and-codes-005
     title: Bearer token và sender-constrained token
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -403,7 +403,7 @@ menu:
     summary: ''
   - slug: tokens-and-codes-006
     title: Opaque token và token tự chứa như JWT
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -412,7 +412,7 @@ menu:
     summary: ''
   - slug: tokens-and-codes-007
     title: Audience, scope, issuer, subject và thời hạn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -421,7 +421,7 @@ menu:
     summary: ''
   - slug: tokens-and-codes-008
     title: Không dùng ID token thay access token để gọi API
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -430,7 +430,7 @@ menu:
     summary: ''
   - slug: tokens-and-codes-009
     title: Không suy đoán định dạng access token khi client không có hợp đồng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -439,7 +439,7 @@ menu:
     summary: ''
   - slug: tokens-and-codes-010
     title: Vòng đời và nơi tồn tại của từng loại dữ liệu nhạy cảm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -451,7 +451,7 @@ menu:
   childs:
   - slug: scopes-and-resources-001
     title: Scope là yêu cầu quyền và không phải toàn bộ mô hình phân quyền
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -460,7 +460,7 @@ menu:
     summary: ''
   - slug: scopes-and-resources-002
     title: Quyền yêu cầu khác quyền thực sự được cấp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -469,7 +469,7 @@ menu:
     summary: ''
   - slug: scopes-and-resources-003
     title: Scope openid, profile, email và offline_access
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -478,7 +478,7 @@ menu:
     summary: ''
   - slug: scopes-and-resources-004
     title: Resource indicator và xác định API đích
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -487,7 +487,7 @@ menu:
     summary: ''
   - slug: scopes-and-resources-005
     title: Audience khác scope
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -496,7 +496,7 @@ menu:
     summary: ''
   - slug: scopes-and-resources-006
     title: Consent, chính sách tổ chức và quyền quản trị cấp trước
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -505,7 +505,7 @@ menu:
     summary: ''
   - slug: scopes-and-resources-007
     title: Quyền tối thiểu theo tính năng ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -514,7 +514,7 @@ menu:
     summary: ''
   - slug: scopes-and-resources-008
     title: Incremental authorization theo khả năng hỗ trợ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -523,7 +523,7 @@ menu:
     summary: ''
   - slug: scopes-and-resources-009
     title: Không dùng một token cho mọi API hoặc mọi môi trường
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -532,7 +532,7 @@ menu:
     summary: ''
   - slug: scopes-and-resources-010
     title: Xử lý thiếu scope và quyền thay đổi theo thời gian
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -544,7 +544,7 @@ menu:
   childs:
   - slug: authorization-code-001
     title: Luồng đầy đủ từ yêu cầu ủy quyền đến gọi API
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -553,7 +553,7 @@ menu:
     summary: ''
   - slug: authorization-code-002
     title: Chuẩn bị response_type=code, client_id, redirect_uri và scope
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -562,7 +562,7 @@ menu:
     summary: ''
   - slug: authorization-code-003
     title: Lưu trạng thái giao dịch trước khi chuyển hướng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -571,7 +571,7 @@ menu:
     summary: ''
   - slug: authorization-code-004
     title: Đăng nhập và đồng ý tại authorization server
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -580,7 +580,7 @@ menu:
     summary: ''
   - slug: authorization-code-005
     title: Nhận callback chứa code hoặc lỗi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -589,7 +589,7 @@ menu:
     summary: ''
   - slug: authorization-code-006
     title: Đổi code tại token endpoint
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -598,7 +598,7 @@ menu:
     summary: ''
   - slug: authorization-code-007
     title: Ràng buộc code với client, redirect URI và PKCE
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -607,7 +607,7 @@ menu:
     summary: ''
   - slug: authorization-code-008
     title: Xử lý code hết hạn, code đã dùng và yêu cầu lặp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -616,7 +616,7 @@ menu:
     summary: ''
   - slug: authorization-code-009
     title: Không để code lộ qua log, URL chuyển tiếp hoặc lịch sử
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -625,7 +625,7 @@ menu:
     summary: ''
   - slug: authorization-code-010
     title: Phân biệt hoàn tất giao thức với tạo phiên ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -637,7 +637,7 @@ menu:
   childs:
   - slug: pkce-state-nonce-001
     title: PKCE và bài toán chặn đánh cắp authorization code
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -646,7 +646,7 @@ menu:
     summary: ''
   - slug: pkce-state-nonce-002
     title: Code verifier, code challenge và phương thức S256
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -655,7 +655,7 @@ menu:
     summary: ''
   - slug: pkce-state-nonce-003
     title: Sinh ngẫu nhiên, độ dài và biểu diễn base64url đúng chuẩn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -664,7 +664,7 @@ menu:
     summary: ''
   - slug: pkce-state-nonce-004
     title: Ràng buộc verifier với đúng giao dịch
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -673,7 +673,7 @@ menu:
     summary: ''
   - slug: pkce-state-nonce-005
     title: State và tương quan yêu cầu-callback
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -682,7 +682,7 @@ menu:
     summary: ''
   - slug: pkce-state-nonce-006
     title: Nonce trong OIDC và ràng buộc ID token với yêu cầu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -691,7 +691,7 @@ menu:
     summary: ''
   - slug: pkce-state-nonce-007
     title: Vì sao state, nonce và PKCE có vai trò khác nhau
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -700,7 +700,7 @@ menu:
     summary: ''
   - slug: pkce-state-nonce-008
     title: Thời hạn, sử dụng một lần và dọn giao dịch
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -709,7 +709,7 @@ menu:
     summary: ''
   - slug: pkce-state-nonce-009
     title: Nhiều tab, nhiều yêu cầu đăng nhập đồng thời
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -718,7 +718,7 @@ menu:
     summary: ''
   - slug: pkce-state-nonce-010
     title: Không lưu thông tin nhạy cảm trực tiếp trong state
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -727,7 +727,7 @@ menu:
     summary: ''
   - slug: pkce-state-nonce-011
     title: Kiểm thử callback không mong đợi và giao dịch bị tráo
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -739,7 +739,7 @@ menu:
   childs:
   - slug: redirect-callback-001
     title: Đăng ký và so khớp redirect URI theo quy tắc áp dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -748,7 +748,7 @@ menu:
     summary: ''
   - slug: redirect-callback-002
     title: Open redirect và nguy cơ làm lộ code hoặc token
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -757,7 +757,7 @@ menu:
     summary: ''
   - slug: redirect-callback-003
     title: Query, fragment và form_post theo response mode
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -766,7 +766,7 @@ menu:
     summary: ''
   - slug: redirect-callback-004
     title: Xử lý callback lỗi mà không làm lộ dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -775,7 +775,7 @@ menu:
     summary: ''
   - slug: redirect-callback-005
     title: Kiểm tra issuer và phòng chống authorization server mix-up
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -784,7 +784,7 @@ menu:
     summary: ''
   - slug: redirect-callback-006
     title: Ràng buộc callback với giao dịch và phiên trình duyệt
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -793,7 +793,7 @@ menu:
     summary: ''
   - slug: redirect-callback-007
     title: URL quay về ứng dụng và kiểm tra allowlist
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -802,7 +802,7 @@ menu:
     summary: ''
   - slug: redirect-callback-008
     title: Proxy ngược, host header và URL công khai
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -811,7 +811,7 @@ menu:
     summary: ''
   - slug: redirect-callback-009
     title: Loopback redirect và ngoại lệ dành cho native app
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -820,7 +820,7 @@ menu:
     summary: ''
   - slug: redirect-callback-010
     title: Chống ghi code vào analytics, referrer và access log
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -832,7 +832,7 @@ menu:
   childs:
   - slug: oidc-flows-001
     title: Authorization Code Flow với scope openid
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -841,7 +841,7 @@ menu:
     summary: ''
   - slug: oidc-flows-002
     title: ID token được cấp tại token endpoint
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -850,7 +850,7 @@ menu:
     summary: ''
   - slug: oidc-flows-003
     title: Yêu cầu nonce và kiểm tra theo luồng sử dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -859,7 +859,7 @@ menu:
     summary: ''
   - slug: oidc-flows-004
     title: Response type, response mode và lựa chọn theo mô hình client
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -868,7 +868,7 @@ menu:
     summary: ''
   - slug: oidc-flows-005
     title: Hybrid Flow và cách nhận biết trong hệ thống hiện có
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -877,7 +877,7 @@ menu:
     summary: ''
   - slug: oidc-flows-006
     title: Implicit Flow trong OIDC và các rủi ro cần hiểu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -886,7 +886,7 @@ menu:
     summary: ''
   - slug: oidc-flows-007
     title: Yêu cầu claims và thuộc tính xác thực
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -895,7 +895,7 @@ menu:
     summary: ''
   - slug: oidc-flows-008
     title: Prompt, max_age và yêu cầu xác thực lại
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -904,7 +904,7 @@ menu:
     summary: ''
   - slug: oidc-flows-009
     title: Lỗi tương tác bắt buộc khi không thể đăng nhập im lặng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -913,7 +913,7 @@ menu:
     summary: ''
   - slug: oidc-flows-010
     title: Trình tự xác minh ID token trước khi tạo phiên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -925,7 +925,7 @@ menu:
   childs:
   - slug: id-token-validation-001
     title: Chọn cấu hình issuer tin cậy trước khi kiểm tra token
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -934,7 +934,7 @@ menu:
     summary: ''
   - slug: id-token-validation-002
     title: Kiểm tra chữ ký và thuật toán được cho phép
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -943,7 +943,7 @@ menu:
     summary: ''
   - slug: id-token-validation-003
     title: Kiểm tra iss, aud và azp theo điều kiện của OIDC
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -952,7 +952,7 @@ menu:
     summary: ''
   - slug: id-token-validation-004
     title: Kiểm tra exp, iat và các ràng buộc thời gian
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -961,7 +961,7 @@ menu:
     summary: ''
   - slug: id-token-validation-005
     title: Kiểm tra nonce gắn với giao dịch
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -970,7 +970,7 @@ menu:
     summary: ''
   - slug: id-token-validation-006
     title: Auth_time, max_age và thời điểm xác thực
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -979,7 +979,7 @@ menu:
     summary: ''
   - slug: id-token-validation-007
     title: Acr và amr theo hợp đồng của provider
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -988,7 +988,7 @@ menu:
     summary: ''
   - slug: id-token-validation-008
     title: At_hash và c_hash khi luồng hoặc profile yêu cầu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -997,7 +997,7 @@ menu:
     summary: ''
   - slug: id-token-validation-009
     title: Khóa ký, key ID và luân chuyển JWKS
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1006,7 +1006,7 @@ menu:
     summary: ''
   - slug: id-token-validation-010
     title: Token sai loại và nguy cơ dùng nhầm JWT
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1015,7 +1015,7 @@ menu:
     summary: ''
   - slug: id-token-validation-011
     title: Không coi giải mã payload là xác minh hợp lệ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1027,7 +1027,7 @@ menu:
   childs:
   - slug: claims-and-identity-001
     title: Sub là định danh chủ thể trong phạm vi issuer
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1036,7 +1036,7 @@ menu:
     summary: ''
   - slug: claims-and-identity-002
     title: Dùng cặp issuer-subject để liên kết tài khoản
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1045,7 +1045,7 @@ menu:
     summary: ''
   - slug: claims-and-identity-003
     title: Public subject và pairwise subject
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1054,7 +1054,7 @@ menu:
     summary: ''
   - slug: claims-and-identity-004
     title: Email, email_verified và giới hạn dùng email làm khóa tài khoản
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1063,7 +1063,7 @@ menu:
     summary: ''
   - slug: claims-and-identity-005
     title: Claim profile khác quyền truy cập nghiệp vụ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1072,7 +1072,7 @@ menu:
     summary: ''
   - slug: claims-and-identity-006
     title: Claim tùy chỉnh và hợp đồng dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1081,7 +1081,7 @@ menu:
     summary: ''
   - slug: claims-and-identity-007
     title: Thông tin xác thực mạnh khác thông tin hồ sơ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1090,7 +1090,7 @@ menu:
     summary: ''
   - slug: claims-and-identity-008
     title: Đổi tên, đổi email và xóa tài khoản tại provider
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1099,7 +1099,7 @@ menu:
     summary: ''
   - slug: claims-and-identity-009
     title: Account linking và xác minh quyền sở hữu tài khoản
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1108,7 +1108,7 @@ menu:
     summary: ''
   - slug: claims-and-identity-010
     title: Không tự động hợp nhất tài khoản chỉ vì email trùng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1117,7 +1117,7 @@ menu:
     summary: ''
   - slug: claims-and-identity-011
     title: Giảm claim được thu thập theo nguyên tắc tối thiểu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1129,7 +1129,7 @@ menu:
   childs:
   - slug: userinfo-and-consent-001
     title: UserInfo endpoint và access token phù hợp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1138,7 +1138,7 @@ menu:
     summary: ''
   - slug: userinfo-and-consent-002
     title: Đối chiếu sub giữa UserInfo và ID token
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1147,7 +1147,7 @@ menu:
     summary: ''
   - slug: userinfo-and-consent-003
     title: Claim được trả về theo scope và chính sách provider
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1156,7 +1156,7 @@ menu:
     summary: ''
   - slug: userinfo-and-consent-004
     title: UserInfo response ký hoặc mã hóa khi được hỗ trợ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1165,7 +1165,7 @@ menu:
     summary: ''
   - slug: userinfo-and-consent-005
     title: Consent screen và ý nghĩa quyền người dùng đồng ý
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1174,7 +1174,7 @@ menu:
     summary: ''
   - slug: userinfo-and-consent-006
     title: Consent theo phiên, theo client và theo tổ chức
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1183,7 +1183,7 @@ menu:
     summary: ''
   - slug: userinfo-and-consent-007
     title: Offline access và điều kiện cấp refresh token
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1192,7 +1192,7 @@ menu:
     summary: ''
   - slug: userinfo-and-consent-008
     title: Quyền người dùng rút lại và ảnh hưởng tới ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1201,7 +1201,7 @@ menu:
     summary: ''
   - slug: userinfo-and-consent-009
     title: Thông tin hồ sơ thay đổi và chiến lược cập nhật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1210,7 +1210,7 @@ menu:
     summary: ''
   - slug: userinfo-and-consent-010
     title: Không dùng UserInfo để thay thế kiểm tra quyền tại API
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1222,7 +1222,7 @@ menu:
   childs:
   - slug: login-and-sessions-001
     title: Phiên đăng nhập tại provider và phiên tại ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1231,7 +1231,7 @@ menu:
     summary: ''
   - slug: login-and-sessions-002
     title: Cookie phiên khác access token và ID token
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1240,7 +1240,7 @@ menu:
     summary: ''
   - slug: login-and-sessions-003
     title: Tạo, xoay và hủy session ID sau đăng nhập
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1249,7 +1249,7 @@ menu:
     summary: ''
   - slug: login-and-sessions-004
     title: SSO qua phiên provider và giới hạn trình duyệt
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1258,7 +1258,7 @@ menu:
     summary: ''
   - slug: login-and-sessions-005
     title: Prompt=login, prompt=none và yêu cầu tương tác
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1267,7 +1267,7 @@ menu:
     summary: ''
   - slug: login-and-sessions-006
     title: Step-up authentication và mức xác thực
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1276,7 +1276,7 @@ menu:
     summary: ''
   - slug: login-and-sessions-007
     title: Max_age, auth_time và chính sách xác thực lại
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1285,7 +1285,7 @@ menu:
     summary: ''
   - slug: login-and-sessions-008
     title: Session fixation, login CSRF và liên kết giao dịch
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1294,7 +1294,7 @@ menu:
     summary: ''
   - slug: login-and-sessions-009
     title: Phiên nhiều thiết bị và quản lý đăng xuất
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1303,7 +1303,7 @@ menu:
     summary: ''
   - slug: login-and-sessions-010
     title: Không kéo dài phiên ứng dụng chỉ vì còn token cũ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1315,7 +1315,7 @@ menu:
   childs:
   - slug: client-authentication-001
     title: Client authentication tại token endpoint
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1324,7 +1324,7 @@ menu:
     summary: ''
   - slug: client-authentication-002
     title: Client secret basic và client secret post
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1333,7 +1333,7 @@ menu:
     summary: ''
   - slug: client-authentication-003
     title: Private_key_jwt và client assertion
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1342,7 +1342,7 @@ menu:
     summary: ''
   - slug: client-authentication-004
     title: Mtls client authentication khi được hỗ trợ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1351,7 +1351,7 @@ menu:
     summary: ''
   - slug: client-authentication-005
     title: Audience, thời hạn và chống phát lại client assertion
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1360,7 +1360,7 @@ menu:
     summary: ''
   - slug: client-authentication-006
     title: Client công khai sử dụng PKCE khác client bí mật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1369,7 +1369,7 @@ menu:
     summary: ''
   - slug: client-authentication-007
     title: Quản lý khóa, JWKS và xoay credential
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1378,7 +1378,7 @@ menu:
     summary: ''
   - slug: client-authentication-008
     title: Phân biệt client authentication với xác thực người dùng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1387,7 +1387,7 @@ menu:
     summary: ''
   - slug: client-authentication-009
     title: Chọn phương thức theo khả năng bảo vệ credential
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1396,7 +1396,7 @@ menu:
     summary: ''
   - slug: client-authentication-010
     title: Giám sát lỗi và thu hồi credential client bị lộ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1408,7 +1408,7 @@ menu:
   childs:
   - slug: machine-to-machine-001
     title: Client Credentials Grant và chủ thể không phải người dùng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1417,7 +1417,7 @@ menu:
     summary: ''
   - slug: machine-to-machine-002
     title: Scope và quyền của ứng dụng tại API
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1426,7 +1426,7 @@ menu:
     summary: ''
   - slug: machine-to-machine-003
     title: Xác thực client và nhận access token
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1435,7 +1435,7 @@ menu:
     summary: ''
   - slug: machine-to-machine-004
     title: Không suy diễn danh tính người dùng từ token ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1444,7 +1444,7 @@ menu:
     summary: ''
   - slug: machine-to-machine-005
     title: App permission khác delegated permission
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1453,7 +1453,7 @@ menu:
     summary: ''
   - slug: machine-to-machine-006
     title: Cache và làm mới access token theo thời hạn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1462,7 +1462,7 @@ menu:
     summary: ''
   - slug: machine-to-machine-007
     title: Giới hạn dùng client credentials trong ứng dụng công khai
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1471,7 +1471,7 @@ menu:
     summary: ''
   - slug: machine-to-machine-008
     title: Thay secret dài hạn bằng danh tính workload khi hạ tầng hỗ trợ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1480,7 +1480,7 @@ menu:
     summary: ''
   - slug: machine-to-machine-009
     title: Ràng buộc audience và tài nguyên cho từng dịch vụ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1489,7 +1489,7 @@ menu:
     summary: ''
   - slug: machine-to-machine-010
     title: Quản lý quyền và vòng đời tài khoản ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1501,7 +1501,7 @@ menu:
   childs:
   - slug: devices-and-cli-001
     title: Device Authorization Grant và trường hợp thiết bị hạn chế nhập liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1510,7 +1510,7 @@ menu:
     summary: ''
   - slug: devices-and-cli-002
     title: Device code, user code và verification URI
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1519,7 +1519,7 @@ menu:
     summary: ''
   - slug: devices-and-cli-003
     title: Người dùng hoàn tất ủy quyền trên thiết bị khác
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1528,7 +1528,7 @@ menu:
     summary: ''
   - slug: devices-and-cli-004
     title: Polling interval và xử lý authorization_pending
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1537,7 +1537,7 @@ menu:
     summary: ''
   - slug: devices-and-cli-005
     title: Slow_down, access_denied và expired_token
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1546,7 +1546,7 @@ menu:
     summary: ''
   - slug: devices-and-cli-006
     title: Ràng buộc phiên thiết bị với yêu cầu cấp quyền
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1555,7 +1555,7 @@ menu:
     summary: ''
   - slug: devices-and-cli-007
     title: Nguy cơ phishing qua user code và màn hình xác nhận
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1564,7 +1564,7 @@ menu:
     summary: ''
   - slug: devices-and-cli-008
     title: CLI có trình duyệt và lựa chọn Authorization Code với PKCE
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1573,7 +1573,7 @@ menu:
     summary: ''
   - slug: devices-and-cli-009
     title: Giữ credential tại máy người dùng theo cơ chế an toàn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1582,7 +1582,7 @@ menu:
     summary: ''
   - slug: devices-and-cli-010
     title: Đăng xuất và xóa credential cục bộ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1594,7 +1594,7 @@ menu:
   childs:
   - slug: refresh-token-001
     title: Điều kiện cấp và mục đích refresh token
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1603,7 +1603,7 @@ menu:
     summary: ''
   - slug: refresh-token-002
     title: Refresh Token Grant và phạm vi quyền được giữ lại
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1612,7 +1612,7 @@ menu:
     summary: ''
   - slug: refresh-token-003
     title: TTL tuyệt đối, thời hạn không hoạt động và chính sách provider
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1621,7 +1621,7 @@ menu:
     summary: ''
   - slug: refresh-token-004
     title: Refresh token rotation và token family
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1630,7 +1630,7 @@ menu:
     summary: ''
   - slug: refresh-token-005
     title: Phát hiện tái sử dụng và giới hạn theo triển khai
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1639,7 +1639,7 @@ menu:
     summary: ''
   - slug: refresh-token-006
     title: Refresh token gắn với client hoặc khóa người gửi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1648,7 +1648,7 @@ menu:
     summary: ''
   - slug: refresh-token-007
     title: Nhiều yêu cầu làm mới đồng thời và xử lý race
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1657,7 +1657,7 @@ menu:
     summary: ''
   - slug: refresh-token-008
     title: Ghi token mới nguyên tử và tránh mất trạng thái
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1666,7 +1666,7 @@ menu:
     summary: ''
   - slug: refresh-token-009
     title: Invalid_grant và yêu cầu người dùng đăng nhập lại
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1675,7 +1675,7 @@ menu:
     summary: ''
   - slug: refresh-token-010
     title: Không gửi refresh token tới resource server
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1684,7 +1684,7 @@ menu:
     summary: ''
   - slug: refresh-token-011
     title: Thu hồi, consent bị rút và tác động tới phiên ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1696,7 +1696,7 @@ menu:
   childs:
   - slug: resource-server-001
     title: Nhận access token qua Authorization header
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1705,7 +1705,7 @@ menu:
     summary: ''
   - slug: resource-server-002
     title: Kiểm tra token theo hợp đồng của authorization server
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1714,7 +1714,7 @@ menu:
     summary: ''
   - slug: resource-server-003
     title: Xác định audience và API được phép nhận token
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1723,7 +1723,7 @@ menu:
     summary: ''
   - slug: resource-server-004
     title: Introspection cho token khi kiến trúc yêu cầu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1732,7 +1732,7 @@ menu:
     summary: ''
   - slug: resource-server-005
     title: JWT validation tại API khi dùng token tự chứa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1741,7 +1741,7 @@ menu:
     summary: ''
   - slug: resource-server-006
     title: Scope, chủ thể và loại token ứng dụng/người dùng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1750,7 +1750,7 @@ menu:
     summary: ''
   - slug: resource-server-007
     title: 401, 403 và WWW-Authenticate
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1759,7 +1759,7 @@ menu:
     summary: ''
   - slug: resource-server-008
     title: Không chấp nhận token chỉ vì chữ ký hợp lệ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1768,7 +1768,7 @@ menu:
     summary: ''
   - slug: resource-server-009
     title: Không chuyển token tới dịch vụ khác ngoài audience
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1777,7 +1777,7 @@ menu:
     summary: ''
   - slug: resource-server-010
     title: Tách xác thực token khỏi phân quyền nghiệp vụ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1789,7 +1789,7 @@ menu:
   childs:
   - slug: jwt-and-jwks-001
     title: Header, payload, signature và biểu diễn base64url
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1798,7 +1798,7 @@ menu:
     summary: ''
   - slug: jwt-and-jwks-002
     title: JWS khác JWE và mục đích của mã hóa token
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1807,7 +1807,7 @@ menu:
     summary: ''
   - slug: jwt-and-jwks-003
     title: Allowlist thuật toán và tránh algorithm confusion
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1816,7 +1816,7 @@ menu:
     summary: ''
   - slug: jwt-and-jwks-004
     title: Kid, nguồn khóa và xử lý khóa không biết
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1825,7 +1825,7 @@ menu:
     summary: ''
   - slug: jwt-and-jwks-005
     title: Cache JWKS và luân chuyển khóa ký
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1834,7 +1834,7 @@ menu:
     summary: ''
   - slug: jwt-and-jwks-006
     title: Không lấy jku, x5u hoặc URL khóa tùy ý từ token
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1843,7 +1843,7 @@ menu:
     summary: ''
   - slug: jwt-and-jwks-007
     title: Kiểm tra issuer, audience, thời hạn và kiểu token
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1852,7 +1852,7 @@ menu:
     summary: ''
   - slug: jwt-and-jwks-008
     title: Clock skew và giới hạn chấp nhận
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1861,7 +1861,7 @@ menu:
     summary: ''
   - slug: jwt-and-jwks-009
     title: Profile access token JWT và claim theo hợp đồng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1870,7 +1870,7 @@ menu:
     summary: ''
   - slug: jwt-and-jwks-010
     title: Giới hạn thu hồi tức thời khi API xác minh ngoại tuyến
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1879,7 +1879,7 @@ menu:
     summary: ''
   - slug: jwt-and-jwks-011
     title: Không tự thiết kế cơ chế ký hoặc parser token
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1891,7 +1891,7 @@ menu:
   childs:
   - slug: api-authorization-001
     title: Scope không thay thế kiểm tra quyền sở hữu tài nguyên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1900,7 +1900,7 @@ menu:
     summary: ''
   - slug: api-authorization-002
     title: Role, permission và claim trong mô hình nghiệp vụ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1909,7 +1909,7 @@ menu:
     summary: ''
   - slug: api-authorization-003
     title: Object-level authorization và tenant boundary
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1918,7 +1918,7 @@ menu:
     summary: ''
   - slug: api-authorization-004
     title: Quyền ủy quyền bởi người dùng và quyền riêng của ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1927,7 +1927,7 @@ menu:
     summary: ''
   - slug: api-authorization-005
     title: Ràng buộc hành động, tài nguyên và bối cảnh truy cập
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1936,7 +1936,7 @@ menu:
     summary: ''
   - slug: api-authorization-006
     title: Quyền thay đổi trong khi token còn hiệu lực
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1945,7 +1945,7 @@ menu:
     summary: ''
   - slug: api-authorization-007
     title: Ngăn confused deputy khi gọi dịch vụ phía sau
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1954,7 +1954,7 @@ menu:
     summary: ''
   - slug: api-authorization-008
     title: Không dùng dữ liệu claim không được xác minh làm quyết định quyền
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1963,7 +1963,7 @@ menu:
     summary: ''
   - slug: api-authorization-009
     title: Kiểm tra quyền theo từng yêu cầu nhạy cảm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1972,7 +1972,7 @@ menu:
     summary: ''
   - slug: api-authorization-010
     title: Kiểm thử xác thực thành công nhưng truy cập vẫn phải bị từ chối
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1984,7 +1984,7 @@ menu:
   childs:
   - slug: token-revocation-001
     title: Token revocation endpoint và xác thực client
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1993,7 +1993,7 @@ menu:
     summary: ''
   - slug: token-revocation-002
     title: Thu hồi refresh token và access token theo khả năng provider
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2002,7 +2002,7 @@ menu:
     summary: ''
   - slug: token-revocation-003
     title: Token introspection và trạng thái active
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2011,7 +2011,7 @@ menu:
     summary: ''
   - slug: token-revocation-004
     title: Cache introspection và độ trễ hiệu lực thu hồi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2020,7 +2020,7 @@ menu:
     summary: ''
   - slug: token-revocation-005
     title: Token JWT đã cấp và giới hạn kiểm tra ngoại tuyến
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2029,7 +2029,7 @@ menu:
     summary: ''
   - slug: token-revocation-006
     title: Thu hồi theo phiên, grant hoặc token family
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2038,7 +2038,7 @@ menu:
     summary: ''
   - slug: token-revocation-007
     title: Vô hiệu hóa tài khoản, client hoặc quyền tài nguyên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2047,7 +2047,7 @@ menu:
     summary: ''
   - slug: token-revocation-008
     title: Xử lý khi token bị lộ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2056,7 +2056,7 @@ menu:
     summary: ''
   - slug: token-revocation-009
     title: Phân biệt revoke token, logout và xóa phiên cục bộ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2065,7 +2065,7 @@ menu:
     summary: ''
   - slug: token-revocation-010
     title: Kiểm chứng quyền đã mất tại resource server
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2077,7 +2077,7 @@ menu:
   childs:
   - slug: oidc-logout-001
     title: Đăng xuất ứng dụng và đăng xuất provider
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2086,7 +2086,7 @@ menu:
     summary: ''
   - slug: oidc-logout-002
     title: RP-Initiated Logout và end-session endpoint
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2095,7 +2095,7 @@ menu:
     summary: ''
   - slug: oidc-logout-003
     title: Id_token_hint, state và post-logout redirect URI
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2104,7 +2104,7 @@ menu:
     summary: ''
   - slug: oidc-logout-004
     title: Front-Channel Logout và giới hạn trình duyệt
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2113,7 +2113,7 @@ menu:
     summary: ''
   - slug: oidc-logout-005
     title: Back-Channel Logout và xác minh logout token
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2122,7 +2122,7 @@ menu:
     summary: ''
   - slug: oidc-logout-006
     title: Sid, sub và ánh xạ phiên cần hủy theo profile
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2131,7 +2131,7 @@ menu:
     summary: ''
   - slug: oidc-logout-007
     title: Session management và khả năng hỗ trợ của provider
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2140,7 +2140,7 @@ menu:
     summary: ''
   - slug: oidc-logout-008
     title: Logout nhiều ứng dụng và rủi ro không đồng bộ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2149,7 +2149,7 @@ menu:
     summary: ''
   - slug: oidc-logout-009
     title: Vì sao logout không mặc nhiên thu hồi mọi access token
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2158,7 +2158,7 @@ menu:
     summary: ''
   - slug: oidc-logout-010
     title: Xử lý retry, sự kiện lặp và phiên đã bị hủy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2170,7 +2170,7 @@ menu:
   childs:
   - slug: browser-applications-001
     title: SPA trực tiếp và mô hình Backend for Frontend
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2179,7 +2179,7 @@ menu:
     summary: ''
   - slug: browser-applications-002
     title: Authorization Code với PKCE cho public client
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2188,7 +2188,7 @@ menu:
     summary: ''
   - slug: browser-applications-003
     title: Token trong bộ nhớ, cookie và web storage theo mô hình đe dọa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2197,7 +2197,7 @@ menu:
     summary: ''
   - slug: browser-applications-004
     title: XSS và giới hạn của mọi cơ chế lưu token phía trình duyệt
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2206,7 +2206,7 @@ menu:
     summary: ''
   - slug: browser-applications-005
     title: Cookie HttpOnly, Secure và SameSite
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2215,7 +2215,7 @@ menu:
     summary: ''
   - slug: browser-applications-006
     title: CSRF khi dùng cookie và tương quan giao dịch OAuth
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2224,7 +2224,7 @@ menu:
     summary: ''
   - slug: browser-applications-007
     title: CORS khác kiểm soát ủy quyền và khác CSRF
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2233,7 +2233,7 @@ menu:
     summary: ''
   - slug: browser-applications-008
     title: Giới hạn third-party cookie và đăng nhập im lặng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2242,7 +2242,7 @@ menu:
     summary: ''
   - slug: browser-applications-009
     title: Refresh token trong trình duyệt và chính sách bảo vệ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2251,7 +2251,7 @@ menu:
     summary: ''
   - slug: browser-applications-010
     title: Không nhúng secret hoặc token vào mã frontend
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2260,7 +2260,7 @@ menu:
     summary: ''
   - slug: browser-applications-011
     title: Giới hạn tin cậy giữa trình duyệt, BFF và API
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2272,7 +2272,7 @@ menu:
   childs:
   - slug: mobile-applications-001
     title: Native app là public client
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2281,7 +2281,7 @@ menu:
     summary: ''
   - slug: mobile-applications-002
     title: Trình duyệt hệ thống thay cho embedded webview
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2290,7 +2290,7 @@ menu:
     summary: ''
   - slug: mobile-applications-003
     title: PKCE và giữ trạng thái giao dịch trên thiết bị
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2299,7 +2299,7 @@ menu:
     summary: ''
   - slug: mobile-applications-004
     title: App-claimed HTTPS redirect, custom URI scheme và loopback
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2308,7 +2308,7 @@ menu:
     summary: ''
   - slug: mobile-applications-005
     title: Nguy cơ ứng dụng khác chiếm callback
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2317,7 +2317,7 @@ menu:
     summary: ''
   - slug: mobile-applications-006
     title: Kiểm tra liên kết ứng dụng với tên miền
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2326,7 +2326,7 @@ menu:
     summary: ''
   - slug: mobile-applications-007
     title: Lưu credential bằng kho bảo mật của hệ điều hành
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2335,7 +2335,7 @@ menu:
     summary: ''
   - slug: mobile-applications-008
     title: Deep link, khởi động lại ứng dụng và khôi phục giao dịch
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2344,7 +2344,7 @@ menu:
     summary: ''
   - slug: mobile-applications-009
     title: Thiết bị bị chiếm quyền và giới hạn bảo vệ token
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2353,7 +2353,7 @@ menu:
     summary: ''
   - slug: mobile-applications-010
     title: Đăng xuất, xóa dữ liệu và đổi tài khoản
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2365,7 +2365,7 @@ menu:
   childs:
   - slug: request-protection-001
     title: Pushed Authorization Requests và đẩy yêu cầu qua kênh sau
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2374,7 +2374,7 @@ menu:
     summary: ''
   - slug: request-protection-002
     title: JWT-Secured Authorization Request và request object
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2383,7 +2383,7 @@ menu:
     summary: ''
   - slug: request-protection-003
     title: JWT-Secured Authorization Response Mode
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2392,7 +2392,7 @@ menu:
     summary: ''
   - slug: request-protection-004
     title: Authorization response issuer và phòng chống mix-up
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2401,7 +2401,7 @@ menu:
     summary: ''
   - slug: request-protection-005
     title: Resource Indicators và ràng buộc API đích
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2410,7 +2410,7 @@ menu:
     summary: ''
   - slug: request-protection-006
     title: Rich Authorization Requests và quyền có cấu trúc
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2419,7 +2419,7 @@ menu:
     summary: ''
   - slug: request-protection-007
     title: Request URI, thời hạn và chống phát lại
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2428,7 +2428,7 @@ menu:
     summary: ''
   - slug: request-protection-008
     title: Điều kiện hỗ trợ và cách kết hợp các extension
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2437,7 +2437,7 @@ menu:
     summary: ''
   - slug: request-protection-009
     title: FAPI và lựa chọn profile theo yêu cầu bảo mật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2446,7 +2446,7 @@ menu:
     summary: ''
   - slug: request-protection-010
     title: Không giả định extension làm mất nhu cầu kiểm tra cơ bản
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2458,7 +2458,7 @@ menu:
   childs:
   - slug: token-exchange-001
     title: OAuth 2.0 Token Exchange theo RFC 8693
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2467,7 +2467,7 @@ menu:
     summary: ''
   - slug: token-exchange-002
     title: Subject token, actor token và requested token type
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2476,7 +2476,7 @@ menu:
     summary: ''
   - slug: token-exchange-003
     title: Delegation khác impersonation
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2485,7 +2485,7 @@ menu:
     summary: ''
   - slug: token-exchange-004
     title: Audience, resource và scope khi trao đổi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2494,7 +2494,7 @@ menu:
     summary: ''
   - slug: token-exchange-005
     title: Giới hạn quyền qua từng tầng dịch vụ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2503,7 +2503,7 @@ menu:
     summary: ''
   - slug: token-exchange-006
     title: On-behalf-of theo hợp đồng của nhà cung cấp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2512,7 +2512,7 @@ menu:
     summary: ''
   - slug: token-exchange-007
     title: Liên kết danh tính workload và token exchange
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2521,7 +2521,7 @@ menu:
     summary: ''
   - slug: token-exchange-008
     title: Giữ dấu vết người dùng, ứng dụng và tác nhân trung gian
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2530,7 +2530,7 @@ menu:
     summary: ''
   - slug: token-exchange-009
     title: Không chuyển bearer token tùy tiện qua nhiều API
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2539,7 +2539,7 @@ menu:
     summary: ''
   - slug: token-exchange-010
     title: Phân biệt trao đổi token với đăng nhập, account linking và cấp phiên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2551,7 +2551,7 @@ menu:
   childs:
   - slug: sender-constrained-tokens-001
     title: Bearer token và nguy cơ người giữ token sử dụng lại
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2560,7 +2560,7 @@ menu:
     summary: ''
   - slug: sender-constrained-tokens-002
     title: Mutual TLS và certificate-bound access token
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2569,7 +2569,7 @@ menu:
     summary: ''
   - slug: sender-constrained-tokens-003
     title: DPoP và proof gắn với khóa client
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2578,7 +2578,7 @@ menu:
     summary: ''
   - slug: sender-constrained-tokens-004
     title: Confirmation claim và kiểm tra khóa gắn với token
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2587,7 +2587,7 @@ menu:
     summary: ''
   - slug: sender-constrained-tokens-005
     title: Phương thức, URI, thời gian và chống phát lại DPoP proof
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2596,7 +2596,7 @@ menu:
     summary: ''
   - slug: sender-constrained-tokens-006
     title: DPoP nonce khi server yêu cầu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2605,7 +2605,7 @@ menu:
     summary: ''
   - slug: sender-constrained-tokens-007
     title: Ràng buộc refresh token theo cơ chế hỗ trợ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2614,7 +2614,7 @@ menu:
     summary: ''
   - slug: sender-constrained-tokens-008
     title: Quản lý khóa client và mất khóa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2623,7 +2623,7 @@ menu:
     summary: ''
   - slug: sender-constrained-tokens-009
     title: Proxy TLS termination và ảnh hưởng tới mTLS
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2632,7 +2632,7 @@ menu:
     summary: ''
   - slug: sender-constrained-tokens-010
     title: Giới hạn khi client hoặc khóa riêng đã bị chiếm quyền
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2644,7 +2644,7 @@ menu:
   childs:
   - slug: standards-and-legacy-systems-001
     title: OAuth 2.0 core và các extension
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2653,7 +2653,7 @@ menu:
     summary: ''
   - slug: standards-and-legacy-systems-002
     title: OAuth 2.0 Security Best Current Practice
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2662,7 +2662,7 @@ menu:
     summary: ''
   - slug: standards-and-legacy-systems-003
     title: OAuth 2.1 và theo dõi trạng thái chuẩn áp dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2671,7 +2671,7 @@ menu:
     summary: ''
   - slug: standards-and-legacy-systems-004
     title: Implicit Grant trong hệ thống cũ và kế hoạch thay thế
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2680,7 +2680,7 @@ menu:
     summary: ''
   - slug: standards-and-legacy-systems-005
     title: Resource Owner Password Credentials và rủi ro chia sẻ mật khẩu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2689,7 +2689,7 @@ menu:
     summary: ''
   - slug: standards-and-legacy-systems-006
     title: Vì sao không dùng luồng cũ làm lựa chọn mặc định cho thiết kế mới
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2698,7 +2698,7 @@ menu:
     summary: ''
   - slug: standards-and-legacy-systems-007
     title: Khác biệt grant type với response type
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2707,7 +2707,7 @@ menu:
     summary: ''
   - slug: standards-and-legacy-systems-008
     title: Profile của provider và các điểm cần kiểm tra tương thích
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2716,7 +2716,7 @@ menu:
     summary: ''
   - slug: standards-and-legacy-systems-009
     title: Lập ma trận hỗ trợ trước tích hợp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2725,7 +2725,7 @@ menu:
     summary: ''
   - slug: standards-and-legacy-systems-010
     title: Chuyển đổi hệ cũ mà không làm rộng quyền hoặc lộ token
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2737,7 +2737,7 @@ menu:
   childs:
   - slug: threat-modeling-001
     title: Code interception, code injection và tráo giao dịch
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2746,7 +2746,7 @@ menu:
     summary: ''
   - slug: threat-modeling-002
     title: Login CSRF và session fixation
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2755,7 +2755,7 @@ menu:
     summary: ''
   - slug: threat-modeling-003
     title: Authorization server mix-up
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2764,7 +2764,7 @@ menu:
     summary: ''
   - slug: threat-modeling-004
     title: Redirect URI lỏng lẻo và open redirect
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2773,7 +2773,7 @@ menu:
     summary: ''
   - slug: threat-modeling-005
     title: Token leakage qua URL, log, referrer và browser storage
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2782,7 +2782,7 @@ menu:
     summary: ''
   - slug: threat-modeling-006
     title: XSS, CSRF và chiếm quyền client
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2791,7 +2791,7 @@ menu:
     summary: ''
   - slug: threat-modeling-007
     title: Audience confusion và token substitution
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2800,7 +2800,7 @@ menu:
     summary: ''
   - slug: threat-modeling-008
     title: Phishing qua consent hoặc device authorization
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2809,7 +2809,7 @@ menu:
     summary: ''
   - slug: threat-modeling-009
     title: Replay token và client assertion
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2818,7 +2818,7 @@ menu:
     summary: ''
   - slug: threat-modeling-010
     title: Chiếm JWKS, discovery hoặc cấu hình issuer
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2827,7 +2827,7 @@ menu:
     summary: ''
   - slug: threat-modeling-011
     title: Client đặc quyền bị lộ và leo thang qua token exchange
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2839,7 +2839,7 @@ menu:
   childs:
   - slug: privacy-and-accounts-001
     title: Tối thiểu hóa scope và claim nhận diện cá nhân
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2848,7 +2848,7 @@ menu:
     summary: ''
   - slug: privacy-and-accounts-002
     title: Pairwise subject và hạn chế theo dõi chéo client
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2857,7 +2857,7 @@ menu:
     summary: ''
   - slug: privacy-and-accounts-003
     title: Consent minh bạch và mục đích sử dụng dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2866,7 +2866,7 @@ menu:
     summary: ''
   - slug: privacy-and-accounts-004
     title: Lưu giữ, cập nhật và xóa dữ liệu hồ sơ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2875,7 +2875,7 @@ menu:
     summary: ''
   - slug: privacy-and-accounts-005
     title: Account linking, account recovery và xác minh chủ sở hữu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2884,7 +2884,7 @@ menu:
     summary: ''
   - slug: privacy-and-accounts-006
     title: Tài khoản provider bị xóa hoặc chuyển chủ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2893,7 +2893,7 @@ menu:
     summary: ''
   - slug: privacy-and-accounts-007
     title: Email tái sử dụng và nguy cơ chiếm tài khoản
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2902,7 +2902,7 @@ menu:
     summary: ''
   - slug: privacy-and-accounts-008
     title: Không ghi token hoặc dữ liệu nhạy cảm vào telemetry
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2911,7 +2911,7 @@ menu:
     summary: ''
   - slug: privacy-and-accounts-009
     title: Phân quyền truy cập dữ liệu nhận dạng trong vận hành
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2920,7 +2920,7 @@ menu:
     summary: ''
   - slug: privacy-and-accounts-010
     title: Ranh giới trách nhiệm giữa provider và ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2932,7 +2932,7 @@ menu:
   childs:
   - slug: multi-tenancy-001
     title: Một issuer hay nhiều issuer cho hệ thống nhiều tenant
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2941,7 +2941,7 @@ menu:
     summary: ''
   - slug: multi-tenancy-002
     title: Allowlist issuer và lựa chọn tenant tin cậy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2950,7 +2950,7 @@ menu:
     summary: ''
   - slug: multi-tenancy-003
     title: Ràng buộc tenant trong token với tài nguyên yêu cầu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2959,7 +2959,7 @@ menu:
     summary: ''
   - slug: multi-tenancy-004
     title: Định danh người dùng bằng issuer-subject
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2968,7 +2968,7 @@ menu:
     summary: ''
   - slug: multi-tenancy-005
     title: Policy riêng cho người dùng khách và tài khoản tổ chức
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2977,7 +2977,7 @@ menu:
     summary: ''
   - slug: multi-tenancy-006
     title: Client registration và credential theo tenant
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2986,7 +2986,7 @@ menu:
     summary: ''
   - slug: multi-tenancy-007
     title: Không tin tenant từ URL hoặc header khi chưa xác minh
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2995,7 +2995,7 @@ menu:
     summary: ''
   - slug: multi-tenancy-008
     title: Chuyển tenant và đổi tài khoản có kiểm soát
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3004,7 +3004,7 @@ menu:
     summary: ''
   - slug: multi-tenancy-009
     title: Ngăn truy cập chéo tenant khi token vẫn hợp lệ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3013,7 +3013,7 @@ menu:
     summary: ''
   - slug: multi-tenancy-010
     title: Kiểm thử danh tính giống nhau từ các issuer khác nhau
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3025,7 +3025,7 @@ menu:
   childs:
   - slug: integration-design-001
     title: Chọn flow theo loại client và chủ thể truy cập
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3034,7 +3034,7 @@ menu:
     summary: ''
   - slug: integration-design-002
     title: Lập bảng endpoint, issuer, audience, scope và redirect
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3043,7 +3043,7 @@ menu:
     summary: ''
   - slug: integration-design-003
     title: Chọn thư viện giao thức và cấu hình xác minh
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3052,7 +3052,7 @@ menu:
     summary: ''
   - slug: integration-design-004
     title: Tách adapter giao thức khỏi tài khoản và quyền nghiệp vụ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3061,7 +3061,7 @@ menu:
     summary: ''
   - slug: integration-design-005
     title: Thiết kế session và nơi lưu credential
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3070,7 +3070,7 @@ menu:
     summary: ''
   - slug: integration-design-006
     title: Chính sách TTL, refresh, logout và thu hồi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3079,7 +3079,7 @@ menu:
     summary: ''
   - slug: integration-design-007
     title: Quản lý lỗi giao thức và trải nghiệm người dùng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3088,7 +3088,7 @@ menu:
     summary: ''
   - slug: integration-design-008
     title: Ràng buộc cấu hình theo từng môi trường
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3097,7 +3097,7 @@ menu:
     summary: ''
   - slug: integration-design-009
     title: Kiểm tra threat model trước khi đưa vào sử dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3106,7 +3106,7 @@ menu:
     summary: ''
   - slug: integration-design-010
     title: Tài liệu hóa hợp đồng token và trách nhiệm các bên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3118,7 +3118,7 @@ menu:
   childs:
   - slug: operations-001
     title: Quản lý client, secret và khóa ký
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3127,7 +3127,7 @@ menu:
     summary: ''
   - slug: operations-002
     title: Xoay JWKS và giữ thời gian chồng lấp phù hợp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3136,7 +3136,7 @@ menu:
     summary: ''
   - slug: operations-003
     title: Đồng bộ thời gian, TLS, DNS và kết nối mạng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3145,7 +3145,7 @@ menu:
     summary: ''
   - slug: operations-004
     title: Timeout, retry và tránh gửi lại thao tác không phù hợp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3154,7 +3154,7 @@ menu:
     summary: ''
   - slug: operations-005
     title: Quota, rate limit và khả dụng provider
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3163,7 +3163,7 @@ menu:
     summary: ''
   - slug: operations-006
     title: Cache metadata, JWKS và introspection
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3172,7 +3172,7 @@ menu:
     summary: ''
   - slug: operations-007
     title: Giám sát lỗi đăng nhập, đổi code và refresh
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3181,7 +3181,7 @@ menu:
     summary: ''
   - slug: operations-008
     title: Truy vết bằng correlation ID thay cho token
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3190,7 +3190,7 @@ menu:
     summary: ''
   - slug: operations-009
     title: Ứng phó lộ token, secret hoặc khóa ký
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3199,7 +3199,7 @@ menu:
     summary: ''
   - slug: operations-010
     title: Diễn tập provider gián đoạn và chuyển đổi cấu hình
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3211,7 +3211,7 @@ menu:
   childs:
   - slug: diagnostics-001
     title: Invalid_request, unauthorized_client và unsupported_grant_type
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3220,7 +3220,7 @@ menu:
     summary: ''
   - slug: diagnostics-002
     title: Invalid_client và lỗi phương thức xác thực client
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3229,7 +3229,7 @@ menu:
     summary: ''
   - slug: diagnostics-003
     title: Invalid_grant do code, PKCE, refresh hoặc thời gian
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3238,7 +3238,7 @@ menu:
     summary: ''
   - slug: diagnostics-004
     title: Redirect_uri_mismatch và URL qua proxy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3247,7 +3247,7 @@ menu:
     summary: ''
   - slug: diagnostics-005
     title: State hoặc nonce không khớp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3256,7 +3256,7 @@ menu:
     summary: ''
   - slug: diagnostics-006
     title: Chữ ký, issuer, audience hoặc key ID sai
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3265,7 +3265,7 @@ menu:
     summary: ''
   - slug: diagnostics-007
     title: Login_required, consent_required và interaction_required
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3274,7 +3274,7 @@ menu:
     summary: ''
   - slug: diagnostics-008
     title: Token hợp lệ nhưng API trả 401 hoặc 403
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3283,7 +3283,7 @@ menu:
     summary: ''
   - slug: diagnostics-009
     title: Refresh đồng thời và token family bị vô hiệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3292,7 +3292,7 @@ menu:
     summary: ''
   - slug: diagnostics-010
     title: Logout không hủy hết phiên hoặc quyền API
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3301,7 +3301,7 @@ menu:
     summary: ''
   - slug: diagnostics-011
     title: Thu thập thông tin lỗi mà không sao chép token thật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3313,7 +3313,7 @@ menu:
   childs:
   - slug: testing-001
     title: Đường đi đầy đủ Authorization Code với PKCE
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3322,7 +3322,7 @@ menu:
     summary: ''
   - slug: testing-002
     title: Callback thiếu hoặc sai state, nonce, issuer
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3331,7 +3331,7 @@ menu:
     summary: ''
   - slug: testing-003
     title: Code đã dùng, hết hạn hoặc đổi bằng verifier sai
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3340,7 +3340,7 @@ menu:
     summary: ''
   - slug: testing-004
     title: Token đúng chữ ký nhưng sai audience hoặc sai loại
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3349,7 +3349,7 @@ menu:
     summary: ''
   - slug: testing-005
     title: JWKS luân chuyển, khóa không biết và cache cũ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3358,7 +3358,7 @@ menu:
     summary: ''
   - slug: testing-006
     title: Access token và refresh token hết hạn hoặc bị thu hồi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3367,7 +3367,7 @@ menu:
     summary: ''
   - slug: testing-007
     title: Đăng nhập đồng thời nhiều tab và nhiều thiết bị
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3376,7 +3376,7 @@ menu:
     summary: ''
   - slug: testing-008
     title: CSRF, XSS, open redirect và callback không mong đợi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3385,7 +3385,7 @@ menu:
     summary: ''
   - slug: testing-009
     title: Phân quyền API theo scope, đối tượng và tenant
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3394,7 +3394,7 @@ menu:
     summary: ''
   - slug: testing-010
     title: Logout cục bộ, provider và back-channel
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3403,7 +3403,7 @@ menu:
     summary: ''
   - slug: testing-011
     title: Kiểm thử gián đoạn provider, timeout và rate limit
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3412,7 +3412,7 @@ menu:
     summary: ''
   - slug: testing-012
     title: Kiểm tra log, artifact và browser storage theo thiết kế
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3424,7 +3424,7 @@ menu:
   childs:
   - slug: practice-001
     title: Vẽ luồng OAuth và OIDC cho một ứng dụng mẫu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3433,7 +3433,7 @@ menu:
     summary: ''
   - slug: practice-002
     title: Đăng ký client và cấu hình redirect URI chính xác
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3442,7 +3442,7 @@ menu:
     summary: ''
   - slug: practice-003
     title: Thực hiện Authorization Code với PKCE
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3451,7 +3451,7 @@ menu:
     summary: ''
   - slug: practice-004
     title: Xác minh ID token và liên kết tài khoản bằng issuer-subject
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3460,7 +3460,7 @@ menu:
     summary: ''
   - slug: practice-005
     title: Gọi UserInfo và đối chiếu subject
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3469,7 +3469,7 @@ menu:
     summary: ''
   - slug: practice-006
     title: Bảo vệ API bằng access token đúng audience và scope
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3478,7 +3478,7 @@ menu:
     summary: ''
   - slug: practice-007
     title: Thực hiện Client Credentials cho tác vụ máy-máy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3487,7 +3487,7 @@ menu:
     summary: ''
   - slug: practice-008
     title: Thử Device Authorization cho ứng dụng dòng lệnh
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3496,7 +3496,7 @@ menu:
     summary: ''
   - slug: practice-009
     title: Luân chuyển refresh token và xử lý yêu cầu đồng thời
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3505,7 +3505,7 @@ menu:
     summary: ''
   - slug: practice-010
     title: Thực hành logout và kiểm chứng giới hạn thu hồi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3514,7 +3514,7 @@ menu:
     summary: ''
   - slug: practice-011
     title: Mô phỏng token sai issuer, audience hoặc nonce trong môi trường cô lập
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3523,7 +3523,7 @@ menu:
     summary: ''
   - slug: practice-012
     title: Hoàn thiện bảng quyền, threat model và runbook tích hợp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
