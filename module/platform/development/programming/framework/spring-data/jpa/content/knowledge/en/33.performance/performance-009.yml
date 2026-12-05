@@ -1,3 +1,3 @@
-menuLevel1: Hiệu năng
-menuLevel2: Đo chi phí flush, dirty checking và cập nhật dư thừa
+menuLevel1: Performance Tuning
+menuLevel2: Measuring flush overhead, dirty checking, and redundant updates
 status: TRANSLATE

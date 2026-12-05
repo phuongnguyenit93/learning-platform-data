@@ -1,4 +1,4 @@
-# Reusing Attribute Groups with @Embeddable and @Embedded
+# Reusing attribute groups with @Embeddable and @Embedded
 
 In an object-oriented model, an entity often has multiple groups of attributes that describe the same concept. For example, an order has a billing address and a shipping address; a customer has a contact address; a product has dimension or currency information. If every entity declares the same fields repeatedly, code becomes duplicated and data rules can become inconsistent.
 

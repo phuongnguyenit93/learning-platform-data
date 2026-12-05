@@ -1,4 +1,4 @@
-# Handling Empty Results and IncorrectResultSizeDataAccessException in Spring Data JPA
+# Handling empty results and IncorrectResultSizeDataAccessException
 
 When calling a repository, a query may find zero rows, find exactly one row, or return multiple rows unexpectedly. How Spring Data JPA represents each case depends on the method's return type. If a method expects a single unique result but the database returns multiple rows, the application can receive IncorrectResultSizeDataAccessException.
 

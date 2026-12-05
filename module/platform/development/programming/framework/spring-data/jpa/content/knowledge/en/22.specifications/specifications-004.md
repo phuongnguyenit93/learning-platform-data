@@ -1,4 +1,4 @@
-# Building Comparison, String, Range, Null, and Collection Predicates with Specification
+# Building comparison, string, range, null, and collection predicates
 
 ## 1. Objectives
 

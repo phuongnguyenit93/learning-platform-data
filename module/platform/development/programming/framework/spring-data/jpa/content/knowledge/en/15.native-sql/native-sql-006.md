@@ -1,4 +1,4 @@
-# Paginating Native Queries and Declaring countQuery
+# Paginating native queries and declaring countQuery
 
 ## 1. Why Do Native Queries Need Attention to countQuery?
 

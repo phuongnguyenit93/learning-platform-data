@@ -1,4 +1,4 @@
-# Rollback in Tests and Bugs Masked by Test Transactions
+# Test rollbacks and bugs masked by test transactions
 
 An integration test can run through a service, repository, and database and still fail to catch errors that only occur at commit time. A common cause is that Spring TestContext opens a transaction wrapping the test method and rolls it back by default when the test ends. Services using `REQUIRED` propagation join the test's transaction, so when the service returns, the transaction has not actually committed yet.
 

@@ -1,4 +1,4 @@
-# Avoiding Cycles, Lazy Loading, and Data Leaks When Serializing Entities
+# Avoiding cycles, lazy triggers, and data leaks during Entity serialization
 
 ## 1. Why Returning Entities Directly to JSON Causes Problems
 

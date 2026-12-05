@@ -1,3 +1,3 @@
-menuLevel1: Số thập phân
-menuLevel2: UNNECESSARY và trường hợp phát sinh ArithmeticException
-status: ''
+menuLevel1: Decimal Arithmetic and BigDecimal
+menuLevel2: UNNECESSARY and When ArithmeticException Is Thrown
+status: TRANSLATE

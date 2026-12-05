@@ -1,4 +1,4 @@
-# Joins, Projections, and Complex Queries in Custom Repositories with Querydsl
+# Joins, projections, and complex queries in custom repositories
 
 Querydsl lets you build queries whose data types are checked directly in Java. With Spring Data JPA, Querydsl JPA constructs queries from entities and Java properties, then translates them into JPQL for execution by the JPA provider. When queries need multiple JOINs, optional filters, DTO projections, GROUP BY/HAVING, or paginated queries with a custom count query, a custom repository fragment is usually the right place to consolidate that logic.
 

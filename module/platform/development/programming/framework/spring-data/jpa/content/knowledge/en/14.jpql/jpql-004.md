@@ -1,4 +1,4 @@
-# INNER JOIN, LEFT JOIN, and ON Conditions
+# INNER JOIN, LEFT JOIN, and ON clauses
 
 ## Objectives
 

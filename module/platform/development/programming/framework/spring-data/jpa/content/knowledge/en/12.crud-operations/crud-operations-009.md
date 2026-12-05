@@ -1,4 +1,4 @@
-# delete, deleteById, deleteAll, and Their Impact on Callbacks
+# delete, deleteById, deleteAll, and callback execution
 
 Spring Data JPA provides several ways to delete entities: **delete(entity)**, **deleteById(id)**, **deleteAll()**, **deleteAll(entities)**, and batch deletion variants. The method names look similar, but their execution paths can differ significantly.
 

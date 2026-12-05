@@ -1,4 +1,4 @@
-# IncorrectResultSizeDataAccessException and Non-Unique Data
+# IncorrectResultSizeDataAccessException and non-unique results
 
 ## 1. What Does This Error Mean?
 

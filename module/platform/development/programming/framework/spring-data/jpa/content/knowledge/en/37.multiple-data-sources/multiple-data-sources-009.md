@@ -1,4 +1,4 @@
-# Propagating Customer Context and Preventing Cross-Tenant Data Leaks
+# Propagating tenant context and preventing cross-tenant leaks
 
 ## 1. Problem statement and key terms to distinguish
 

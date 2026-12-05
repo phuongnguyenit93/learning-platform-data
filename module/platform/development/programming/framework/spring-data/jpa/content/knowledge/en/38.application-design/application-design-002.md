@@ -1,4 +1,4 @@
-# Designing Aggregates and Consistent Update Boundaries
+# Designing aggregates and consistency boundaries
 
 ## Objectives
 

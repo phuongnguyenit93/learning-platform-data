@@ -1,4 +1,4 @@
-# Event Behavior on Rollback, Without a Transaction, and with @Async
+# Behavior on rollback, without a transaction, and with @Async
 
 In Spring Data JPA, domain events are commonly emitted when an aggregate root changes state. Spring can deliver an event to listeners immediately upon publication or bind listeners to a phase of the transaction. The outcome depends on when the event is published, the state of the transaction, and whether the listener runs synchronously or asynchronously.
 

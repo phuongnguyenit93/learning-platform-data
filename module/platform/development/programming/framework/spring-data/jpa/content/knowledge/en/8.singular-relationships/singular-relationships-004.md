@@ -1,4 +1,4 @@
-# One-to-One Relationships Sharing a Primary Key with @MapsId
+# Shared primary key one-to-one with @MapsId
 
 In a one-to-one relationship sharing a primary key, the child entity uses **the parent entity's primary key as its own primary key**, while that same key also serves as a foreign key referencing the parent table. JPA represents this relationship using **@OneToOne + @MapsId**.
 

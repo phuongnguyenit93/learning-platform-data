@@ -1,4 +1,4 @@
-# Designing Orders, Order Lines, and Aggregate Lifecycles
+# Designing orders, line items, and aggregate lifecycles
 
 **Module:** Spring Data JPA  
 **Knowledge Group:** Comprehensive Practice

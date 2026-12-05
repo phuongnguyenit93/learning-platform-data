@@ -1,3 +1,3 @@
-menuLevel1: Phân tích song song
-menuLevel2: Tổng công việc W và đường phụ thuộc dài nhất S
-status: ''
+menuLevel1: Parallel Analysis
+menuLevel2: Total work W and longest dependency path (span) S
+status: TRANSLATE

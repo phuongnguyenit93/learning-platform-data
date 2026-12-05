@@ -1,4 +1,4 @@
-# JpaSpecificationExecutor and the Specification<T> Contract
+# JpaSpecificationExecutor and the Specification<T> contract
 
 ## Objectives
 

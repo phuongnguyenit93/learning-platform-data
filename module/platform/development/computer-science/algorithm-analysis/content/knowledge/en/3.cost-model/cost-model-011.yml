@@ -1,3 +1,3 @@
-menuLevel1: Mô hình tính chi phí
-menuLevel2: Chi phí tiền xử lý, một truy vấn và cả chuỗi truy vấn
-status: ''
+menuLevel1: Cost Models
+menuLevel2: Preprocessing cost, single-query cost, and query-sequence cost
+status: TRANSLATE

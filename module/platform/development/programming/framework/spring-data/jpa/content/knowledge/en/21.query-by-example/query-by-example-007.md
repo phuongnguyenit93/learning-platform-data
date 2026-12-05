@@ -1,4 +1,4 @@
-# Flexible Execution with QueryByExampleExecutor Fluent Queries
+# Fluent queries with QueryByExampleExecutor
 
 Query by Example (QBE) builds search conditions from a sample object (probe) and an ExampleMatcher. When a Repository extends QueryByExampleExecutor, the application can call findBy() to execute an Example using a fluent query. A fluent query allows customizing how results are retrieved right at the call site: sorting, limiting row counts, choosing projections, and fetching data as a List, Page, Slice, Window, or Stream.
 

@@ -1,4 +1,4 @@
-+# Phân tích nhạy theo đầu ra, đặc điểm dữ liệu và tham số
+# Phân tích nhạy theo đầu ra, đặc điểm dữ liệu và tham số
 
 ## Mục tiêu học tập
 

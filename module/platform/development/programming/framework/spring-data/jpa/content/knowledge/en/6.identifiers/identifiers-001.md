@@ -1,4 +1,4 @@
-# Natural Keys, Surrogate Keys, and Selection Criteria
+# Natural keys vs surrogate keys and selection criteria
 
 ## Objectives
 

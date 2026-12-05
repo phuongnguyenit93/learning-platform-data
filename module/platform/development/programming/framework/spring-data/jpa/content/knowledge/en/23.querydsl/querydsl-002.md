@@ -1,4 +1,4 @@
-# Configuring Jakarta Persistence-Compatible Q-Type Generation with Querydsl
+# Configuring Q-type generation compatible with Jakarta Persistence
 
 ## 1. What Is a Q-Type?
 

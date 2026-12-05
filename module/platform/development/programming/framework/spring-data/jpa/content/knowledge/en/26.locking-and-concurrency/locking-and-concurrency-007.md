@@ -1,4 +1,4 @@
-# Locking Relationships and Protection Scope Boundaries
+# Locking associations and scope limitations
 
 In JPA, locking an entity does not mean locking the entire object graph that the entity references. The protection scope depends on the **lock type**, the **owning side of the relationship**, the **location of foreign keys or join tables**, and the **lock scope** applied by the persistence provider.
 

@@ -1,4 +1,4 @@
-# Reading Cause Chains, SQLState, and Logging Without Exposing Sensitive Data
+# Reading cause chains, SQLState, and logs without leaking sensitive data
 
 When Spring Data JPA encounters an error, the exception visible at the service layer is often only the outermost wrapper of multiple layers. The root cause may lie in Spring exception translation, JPA, Hibernate, JDBC, or the database management system itself. Accurate diagnosis requires walking the cause chain, locating the associated SQLException, interpreting SQLState alongside vendor error codes, and correlating logs with sufficient context.
 

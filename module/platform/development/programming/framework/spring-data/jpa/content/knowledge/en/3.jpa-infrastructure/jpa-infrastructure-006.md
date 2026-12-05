@@ -1,4 +1,4 @@
-# Role of JpaVendorAdapter and Provider Properties
+# Role of JpaVendorAdapter and provider properties
 
 ## Objectives
 

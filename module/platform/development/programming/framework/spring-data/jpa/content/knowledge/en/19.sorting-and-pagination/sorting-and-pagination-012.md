@@ -1,4 +1,4 @@
-# Mapping Page<Entity> to Page<DTO> and Response Contracts
+# Mapping Page<Entity> to Page<DTO> and API response contracts
 
 In Spring Data JPA, repositories commonly return **Page<Entity>** when a query needs pagination. However, an entity is a persistence model: it may contain LAZY associations, internal fields, and database mapping details. An API typically needs only a subset of data and requires a stable JSON structure for clients to read page metadata.
 

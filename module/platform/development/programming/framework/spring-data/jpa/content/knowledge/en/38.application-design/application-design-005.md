@@ -1,4 +1,4 @@
-# Existence Checks Before Writing and Concurrent Data Races
+# Check-then-act patterns and concurrent write races
 
 In a Spring Data JPA application, a common flow is checking whether a record already exists before inserting it. For example, when registering an account by email: the service calls `existsByEmail(email)`; if not present, it creates the entity and calls `save()`.
 

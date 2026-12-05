@@ -1,3 +1,3 @@
-menuLevel1: Biến nguyên tử
-menuLevel2: Tính nguyên tử từng phần tử so với toàn bộ mảng
-status: ''
+menuLevel1: Atomic Variables
+menuLevel2: Per-Element Atomicity vs. Whole-Array Atomicity
+status: TRANSLATE

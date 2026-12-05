@@ -1,4 +1,4 @@
-# Testing Mappings, Cascades, orphanRemoval, and Data Constraints
+# Testing mappings, cascades, orphanRemoval, and constraints
 
 Testing Spring Data JPA is not just about confirming a repository returns the right entity. A mapping can be readable yet write to the wrong relationship side; cascades can persist or delete more entities than intended; `orphanRemoval` can delete data accidentally; and constraints are only caught by the database when SQL is actually flushed.
 

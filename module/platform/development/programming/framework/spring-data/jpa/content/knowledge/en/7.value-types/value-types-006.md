@@ -1,4 +1,4 @@
-# Converting Data with AttributeConverter and @Convert
+# Custom type conversion with AttributeConverter and @Convert
 
 JPA maps entity Java attributes to database columns. Normally, providers like Hibernate already know how to store basic types such as String, Integer, BigDecimal, LocalDate, and enums using default rules. However, an application sometimes uses a custom Java type to represent a business value while the database needs to store a simpler type. JPA provides **AttributeConverter** to convert between these two representations at the persistence boundary.
 

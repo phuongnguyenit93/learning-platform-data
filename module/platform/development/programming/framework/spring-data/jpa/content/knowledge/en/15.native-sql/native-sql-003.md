@@ -1,4 +1,4 @@
-# Mapping Native Query Results to Entities
+# Mapping native query results to Entities
 
 JPA typically uses JPQL to query by entities and Java properties. However, there are situations where you need to write SQL directly: using database-specific syntax, CTEs, window functions, hints, pre-tuned queries, or leveraging an existing view. In those cases, JPA lets you execute native SQL and map the results back to entities.
 

@@ -1,4 +1,4 @@
-# Calling Procedures with EntityManager for Fine-Grained Control
+# Calling procedures via EntityManager for fine-grained control
 
 ## Objectives
 

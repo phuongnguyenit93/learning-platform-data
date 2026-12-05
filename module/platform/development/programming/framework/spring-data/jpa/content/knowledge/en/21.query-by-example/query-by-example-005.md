@@ -1,4 +1,4 @@
-# Handling Primitive Default Values in Probes
+# Handling primitive default values in probes
 
 In Spring Data JPA, **Query by Example (QBE)** builds query conditions from a sample object called a *probe*. Populated properties in the probe are typically used as search criteria; `null` properties are ignored by default. This creates an easily overlooked issue with Java primitive types: `int` defaults to `0`, `boolean` defaults to `false`, and other primitives also have specific default values. They cannot be `null`, so QBE can treat them as filter conditions even when the caller never supplied a value.
 

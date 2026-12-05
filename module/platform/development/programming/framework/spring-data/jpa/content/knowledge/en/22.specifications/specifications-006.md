@@ -1,4 +1,4 @@
-# Association Joins, Subqueries, and Handling Duplicate Results
+# Joining associations, subqueries, and handling duplicate rows
 
 ## 1. Why Do Specifications Need JOINs and Subqueries?
 

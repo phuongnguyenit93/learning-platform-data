@@ -1,0 +1,2069 @@
+caseStudy:
+- groupID: 1
+  groupName: Logic mệnh đề, vị từ và suy luận
+  cases:
+  - index: 0
+    situation: Đội phát triển cổng đăng ký học phần định nghĩa quyền truy cập bằng các điều kiện đã đóng học phí,
+      đủ tiên quyết và còn chỗ; sinh viên đủ hai điều kiện vẫn bị từ chối vì cách nhóm kết hợp AND và OR không thống
+      nhất.
+    resolve: Chuẩn hóa biểu thức logic thành dạng có ngoặc đơn tường minh (ví dụ `(đã_đóng_học_phí AND đủ_tiên_quyết)
+      OR còn_chỗ` hay `đã_đóng_học_phí AND (đủ_tiên_quyết OR còn_chỗ)`) theo đúng nghiệp vụ cổng đăng ký, đồng thời
+      tách thành từng vị từ độc lập trong tài liệu đặc tả và mã nguồn. Áp dụng bất cứ khi nào một quy tắc kết hợp
+      từ ba điều kiện trở lên dùng cả `AND` và `OR`.
+    knowledge: Phép hội (`AND`) và phép tuyển (`OR`) không thỏa tính kết hợp khi trộn lẫn với nhau (`(A && B) ||
+      C` khác `A && (B || C)`). Độ ưu tiên toán tử (`AND` thường chặt hơn `OR`) nếu không được ngoặc hóa rõ ràng
+      sẽ làm thay đổi miền giá trị chân lý của biểu thức.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nTrong logic mệnh đề, toán tử `AND` (`&&`) và `OR` (`||`) **không\
+      \ có tính chất phân phối/kết hợp tương đương khi trộn lẫn**: `P && (Q || R)` hoàn toàn khác `(P && Q) || R`.\
+      \ Theo quy tắc độ ưu tiên mặc định của hầu hết ngôn ngữ lập trình, `&&` gắn chặt hơn `||`, nên biểu thức không\
+      \ ngoặc `P && Q || R` luôn bị hiểu thành `(P && Q) || R`.\n\n- **Nghiệp vụ kỳ vọng (`P && (Q || R)`):** Sinh\
+      \ viên phải `đã_đóng_học_phí` (`P = true`), đồng thời thỏa ít nhất một trong hai điều kiện `đủ_tiên_quyết`\
+      \ (`Q`) hoặc `còn_chỗ` (`R`) — hoặc theo chiều ngược lại nếu nghiệp vụ cho phép `còn_chỗ` thay thế, nhưng\
+      \ ở tình huống sinh viên đủ 2 điều kiện `(P=true, Q=false, R=true)` mà vẫn bị từ chối khi viết ngược `(P &&\
+      \ Q) || R` (hoặc khi thiếu `P && (Q || R)` ở ca `(P=false, Q=false, R=true)` được lọt nhầm): phép nhóm sai\
+      \ làm biến đổi hẳn miền chân lý.\n- **Phản ví dụ cụ thể:** Với `(paid = true, prereq = false, hasSeat = true)`,\
+      \ biểu thức `paid && (prereq || hasSeat)` cho `true`, nhưng nếu lập trình viên đặt sai ngoặc thành `(paid\
+      \ && prereq) && hasSeat` hoặc nhầm nhóm `(paid && prereq) || (!paid && hasSeat)` / `paid && prereq || hasSeat`\
+      \ ở nhánh nghịch đảo, bảng chân lý lập tức sai khác ở 2 trên 8 tổ hợp đầu vào.\n\n### 2. Chương trình Java\
+      \ kiểm chứng độc lập\n\n```java\npublic class G1C0_BooleanPrecedence {\n    static boolean naivePrecedence(boolean\
+      \ paid, boolean prereq, boolean hasSeat) {\n        // Thiếu ngoặc tường minh: tương đương (paid && prereq)\
+      \ || hasSeat\n        return paid && prereq || hasSeat;\n    }\n\n    static boolean expectedRule(boolean\
+      \ paid, boolean prereq, boolean hasSeat) {\n        // Chuẩn hóa ngoặc đơn tường minh: bắt buộc đã đóng học\
+      \ phí VÀ (đủ tiên quyết HOẶC còn chỗ)\n        return paid && (prereq || hasSeat);\n    }\n\n    static void\
+      \ verify(boolean condition, String message) {\n        if (!condition) throw new AssertionError(message);\n\
+      \    }\n\n    public static void main(String[] args) {\n        // Phản ví dụ 1: Chưa đóng học phí (paid=false),\
+      \ chưa đủ tiên quyết, nhưng còn chỗ (hasSeat=true)\n        // Biểu thức không ngoặc cho phép đăng ký sai\
+      \ quy định!\n        verify(naivePrecedence(false, false, true) != expectedRule(false, false, true),\n   \
+      \             \"Phản ví dụ (false, false, true) phải cho thấy sai lệch giữa hai cách nhóm\");\n\n        //\
+      \ Kiểm chứng toàn bộ 8 tổ hợp và tách vị từ độc lập\n        int diffCount = 0;\n        for (boolean p :\
+      \ new boolean[]{false, true}) {\n            for (boolean q : new boolean[]{false, true}) {\n            \
+      \    for (boolean r : new boolean[]{false, true}) {\n                    if (naivePrecedence(p, q, r) != expectedRule(p,\
+      \ q, r)) {\n                        diffCount++;\n                    }\n                }\n            }\n\
+      \        }\n        verify(diffCount == 2, \"Phải có đúng 2/8 tổ hợp sai khác khi đổi vị trí ngoặc\");\n\n\
+      \        // Kiểm tra ca hợp lệ đủ 2 điều kiện (paid=true, prereq=false, hasSeat=true)\n        verify(expectedRule(true,\
+      \ false, true), \"Sinh viên đã đóng học phí và còn chỗ phải được phép\");\n        verify(!expectedRule(false,\
+      \ true, true), \"Chưa đóng học phí phải bị từ chối dù đủ cả hai điều kiện sau\");\n        System.out.println(\"\
+      G1C0_BooleanPrecedence: All checks passed.\");\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\
+      \n- **Biên dịch và chạy:** `javac G1C0_BooleanPrecedence.java && java G1C0_BooleanPrecedence`\n- **Thực hành\
+      \ mở rộng:**\n  1. Đổi `expectedRule` thành dạng chuẩn tắc tuyển (DNF): `(paid && prereq) || (paid && hasSeat)`\
+      \ và chứng minh nó tương đương `paid && (prereq || hasSeat)` trên cả 8 tổ hợp.\n  2. Thử thêm điều kiện thứ\
+      \ 4 `hasAdvisorApproval` và quan sát số tổ hợp chân lý tăng từ `2^3 = 8` lên `2^4 = 16`.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-005
+      - propositional-logic-002
+      - propositional-logic-005
+      - propositional-logic-012
+      - boolean-algebra-002
+      - boolean-algebra-003
+  - index: 1
+    situation: Trong hệ thống cảnh báo sản xuất, quy tắc gửi thông báo là máy quá nhiệt hoặc áp suất cao nhưng không
+      được đang bảo trì; hai tài liệu diễn đạt khác nhau khiến người kiểm thử tạo ra các bảng chân trị không khớp.
+    resolve: 'Chuyển quy tắc cảnh báo từ văn xuôi về biểu thức logic hình thức thống nhất: `(quá_nhiệt OR áp_suất_cao)
+      AND (NOT bảo_trì)`, rồi sinh bảng chân trị gồm 8 tổ hợp đầu vào cho cả hai tài liệu để đối chiếu từng dòng.
+      Áp dụng khi đồng bộ đặc tả nghiệp vụ với bộ kiểm thử đa điều kiện.'
+    knowledge: Ngôn ngữ tự nhiên thường mơ hồ về phạm vi của phép phủ định và liên từ 'hoặc'/'và nhưng'. Bảng chân
+      trị (truth table) ánh xạ đầy đủ mọi tổ hợp giá trị đúng/sai của biến mệnh đề giúp phát hiện sai khác ngữ nghĩa
+      giữa hai cách diễn đạt.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nTrong đặc tả bằng văn xuôi: *\"máy quá nhiệt (`A`) hoặc áp suất\
+      \ cao (`B`) nhưng không được đang bảo trì (`C`)\"*, ngôn ngữ tự nhiên dễ gây nhập nhằng phạm vi của phép phủ\
+      \ định `NOT C` và liên từ `OR`/`AND`:\n\n- **Cách hiểu đúng theo nghiệp vụ (`(A || B) && !C`):** Nếu đang\
+      \ bảo trì (`C = true`), tuyệt đối không gửi cảnh báo dù máy có quá nhiệt hay áp suất cao.\n- **Cách hiểu sai\
+      \ do thiếu ngoặc (`A || (B && !C)`):** Khi máy vừa quá nhiệt (`A = true`) vừa đang bảo trì (`C = true`), biểu\
+      \ thức `A || (B && !C)` vẫn trả về **`true`**, gây gửi cảnh báo giả trong lúc bảo trì!\n\nBằng cách lập **bảng\
+      \ chân trị đầy đủ 8 dòng** cho `(A, B, C) ∈ {false, true}^3`, hai tài liệu lập tức phát hiện dòng sai khác\
+      \ tại `(A = true, B = false, C = true)` và `(A = true, B = true, C = true)`.\n\n### 2. Chương trình Java kiểm\
+      \ chứng độc lập\n\n```java\npublic class G1C1_TruthTableEquivalence {\n    static boolean buggySpec(boolean\
+      \ overheat, boolean highPressure, boolean maintenance) {\n        // Lỗi nhóm sai: áp dụng !maintenance chỉ\
+      \ cho highPressure\n        return overheat || (highPressure && !maintenance);\n    }\n\n    static boolean\
+      \ formalSpec(boolean overheat, boolean highPressure, boolean maintenance) {\n        // Chuẩn hóa hình thức:\
+      \ (quá_nhiệt OR áp_suất_cao) AND (NOT bảo_trì)\n        return (overheat || highPressure) && !maintenance;\n\
+      \    }\n\n    static void verify(boolean cond, String msg) {\n        if (!cond) throw new AssertionError(msg);\n\
+      \    }\n\n    public static void main(String[] args) {\n        // Phản ví dụ: quá nhiệt trong lúc đang bảo\
+      \ trì (true, false, true)\n        verify(buggySpec(true, false, true), \"Đặc tả lỗi bắn cảnh báo nhầm khi\
+      \ đang bảo trì\");\n        verify(!formalSpec(true, false, true), \"Đặc tả chuẩn phải tắt cảnh báo khi đang\
+      \ bảo trì\");\n\n        // Đối chiếu bảng chân trị 8 dòng và đếm số dòng bất đồng\n        int mismatches\
+      \ = 0;\n        for (int mask = 0; mask < 8; mask++) {\n            boolean a = (mask & 4) != 0;\n       \
+      \     boolean b = (mask & 2) != 0;\n            boolean c = (mask & 1) != 0;\n            boolean bVal = buggySpec(a,\
+      \ b, c);\n            boolean fVal = formalSpec(a, b, c);\n            if (bVal != fVal) mismatches++;\n \
+      \           // Kiểm tra bất biến: hễ đang bảo trì thì formalSpec bắt buộc false\n            if (c) verify(!fVal,\
+      \ \"Bất biến bảo trì bị vi phạm tại mask=\" + mask);\n        }\n        verify(mismatches == 2, \"Hai tài\
+      \ liệu sai khác đúng 2/8 dòng bảng chân trị\");\n        System.out.println(\"G1C1_TruthTableEquivalence:\
+      \ All checks passed.\");\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và\
+      \ chạy:** `javac G1C1_TruthTableEquivalence.java && java G1C1_TruthTableEquivalence`\n- **Thực hành mở rộng:**\n\
+      \  1. Thêm biến thứ 4 `silenced` (đã tắt chuông) với quy tắc `((overheat || highPressure) && !maintenance)\
+      \ && !silenced` và in ra toàn bộ 16 dòng bảng chân trị.\n  2. Kiểm chứng quy luật phân phối ngược: thử viết\
+      \ lại `formalSpec` thành `(overheat && !maintenance) || (highPressure && !maintenance)` và khẳng định `mismatches\
+      \ == 0`.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-001
+      - mathematical-foundations-overview-005
+      - propositional-logic-005
+      - propositional-logic-012
+      - propositional-logic-002
+      - boolean-algebra-003
+      - boolean-algebra-004
+      - boolean-algebra-007
+      - models-and-practice-003
+  - index: 2
+    situation: Một ứng dụng tài chính lọc giao dịch theo mệnh đề không phải giao dịch nội bộ và không bị hoàn tiền;
+      nhóm cần kiểm tra xem phép phủ định trên điều kiện kết hợp có đúng với yêu cầu nghiệp vụ.
+    resolve: 'Đặt tên biến rõ ràng (ví dụ `A`: giao dịch nội bộ, `B`: bị hoàn tiền), xác nhận yêu cầu nghiệp vụ
+      là loại bỏ cả hai (`NOT A AND NOT B`) hay loại trừ trường hợp đồng thời xảy ra cả hai (`NOT (A AND B)`), rồi
+      áp dụng đúng luật De Morgan khi biến đổi điều kiện lọc. Sử dụng khi viết hoặc rà soát biểu thức điều kiện
+      phủ định tổ hợp.'
+    knowledge: Theo luật De Morgan, `NOT (A OR B) ≡ (NOT A) AND (NOT B)` và `NOT (A AND B) ≡ (NOT A) OR (NOT B)`.
+      Phủ định của phép hội không bằng hội của hai phủ định; nhầm lẫn hai dạng này làm thay đổi hoàn toàn tập bản
+      ghi được lọc.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nTheo **Luật De Morgan**:\n- `!(A || B) ≡ (!A) && (!B)` (không\
+      \ phải A **và** không phải B)\n- `!(A && B) ≡ (!A) || (!B)` (không đồng thời xảy ra cả A và B)\n\nYêu cầu\
+      \ nghiệp vụ: *\"không phải giao dịch nội bộ (`!internal`) và không bị hoàn tiền (`!refunded`)\"* tương ứng\
+      \ với `!(internal || refunded)`. Nếu lập trình viên viết nhầm thành `!(internal && refunded)`: với giao dịch\
+      \ nội bộ nhưng chưa bị hoàn tiền `(internal = true, refunded = false)`, `!(true && false)` trả về **`true`**,\
+      \ lọt nhầm giao dịch nội bộ vào báo cáo tài chính.\n\n### 2. Chương trình Java kiểm chứng độc lập\n\n```java\n\
+      public class G1C2_DeMorganFilter {\n    static boolean buggyFilter(boolean internal, boolean refunded) {\n\
+      \        // Nhầm !(A && B) thay vì !(A || B)\n        return !(internal && refunded);\n    }\n\n    static\
+      \ boolean correctDeMorganFilter(boolean internal, boolean refunded) {\n        // (!internal) && (!refunded)\
+      \ tương đương !(internal || refunded)\n        return !internal && !refunded;\n    }\n\n    static boolean\
+      \ foldedForm(boolean internal, boolean refunded) {\n        return !(internal || refunded);\n    }\n\n   \
+      \ static void verify(boolean cond, String msg) {\n        if (!cond) throw new AssertionError(msg);\n    }\n\
+      \n    public static void main(String[] args) {\n        // Phản ví dụ: giao dịch nội bộ nhưng không bị hoàn\
+      \ tiền (true, false)\n        verify(buggyFilter(true, false), \"Filter lỗi lại cho phép giao dịch nội bộ\
+      \ lọt qua\");\n        verify(!correctDeMorganFilter(true, false), \"Filter chuẩn phải loại bỏ giao dịch nội\
+      \ bộ\");\n\n        // Chứng minh !A && !B ≡ !(A || B) trên mọi tổ hợp chân trị\n        int diffWithBuggy\
+      \ = 0;\n        for (boolean a : new boolean[]{false, true}) {\n            for (boolean b : new boolean[]{false,\
+      \ true}) {\n                boolean exact = correctDeMorganFilter(a, b);\n                verify(exact ==\
+      \ foldedForm(a, b), \"Vi phạm De Morgan tại (\" + a + \",\" + b + \")\");\n                if (buggyFilter(a,\
+      \ b) != exact) diffWithBuggy++;\n            }\n        }\n        verify(diffWithBuggy == 2, \"!(A && B)\
+      \ sai khác với !(A || B) tại đúng 2/4 trường hợp\");\n        System.out.println(\"G1C2_DeMorganFilter: All\
+      \ checks passed.\");\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và chạy:**\
+      \ `javac G1C2_DeMorganFilter.java && java G1C2_DeMorganFilter`\n- **Thực hành mở rộng:**\n  1. Mở rộng thành\
+      \ 3 cờ: `!(internal || refunded || sandbox)` và kiểm chứng tương đương với `!internal && !refunded && !sandbox`\
+      \ trên cả 8 tổ hợp.\n  2. Viết chiều phủ định ngược `!(canEdit && mfaEnabled)` và kiểm chứng nó tương đương\
+      \ `!canEdit || !mfaEnabled`.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-005
+      - mathematical-language-009
+      - propositional-logic-007
+      - propositional-logic-002
+      - propositional-logic-012
+      - boolean-algebra-002
+      - boolean-algebra-003
+      - models-and-practice-003
+  - index: 3
+    situation: Nhà quản trị muốn chứng minh mọi tài khoản có quyền sửa đều đã xác thực đa yếu tố, nhưng bộ kiểm
+      thử chỉ cung cấp vài ví dụ có quyền sửa và chưa làm rõ ý nghĩa của lượng từ mọi.
+    resolve: 'Thay vì kiểm tra vài tài khoản mẫu, thiết lập bộ chứng minh tổng quát trên toàn tập tài khoản hoặc
+      truy vấn/khẳng định bất biến: tìm tất cả tài khoản thỏa `có_quyền_sửa(x) AND NOT đã_xác_thực_MFA(x)`; kết
+      quả rỗng (hoặc được chặn bởi chính sách ép buộc ở tầng cấp quyền) mới chứng minh được phát biểu đúng với mọi
+      tài khoản. Áp dụng cho các yêu cầu tuân thủ bảo mật toàn cục.'
+    knowledge: Mệnh đề với lượng từ phổ biến `∀x (P(x) → Q(x))` chỉ đúng khi không tồn tại bất kỳ phần tử `x` nào
+      thỏa `P(x)` mà sai `Q(x)`. Một số ví dụ dương (chỉ ra `P(x)` và `Q(x)` cùng đúng) không thể chứng minh mệnh
+      đề toàn cục, trong khi chỉ một phản ví dụ duy nhất là đủ để bác bỏ.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nMệnh đề tuân thủ bảo mật toàn cục có dạng lượng từ phổ biến: `∀x\
+      \ ∈ Accounts: CanEdit(x) → HasMFA(x)`.\n\n- **Sai lầm trong bộ kiểm thử mẫu:** Chỉ chọn 2–3 tài khoản admin\
+      \ có `CanEdit = true` và `HasMFA = true` để kết luận chính sách đúng cho mọi tài khoản. Một vài ví dụ dương\
+      \ **không thể chứng minh** cho lượng từ `∀x` trên toàn tập.\n- **Cách chứng minh đúng (tìm phản ví dụ toàn\
+      \ cục):** Kiểm tra tập `CounterExamples = { x ∈ Accounts | CanEdit(x) ∧ ¬HasMFA(x) }`. Mệnh đề đúng khi và\
+      \ chỉ khi `CounterExamples = ∅`. Chỉ cần **một tài khoản duy nhất** (ví dụ `u_legacy` có quyền sửa nhưng chưa\
+      \ bật MFA) là đủ bác bỏ mệnh đề.\n\n### 2. Chương trình Java kiểm chứng độc lập\n\n```java\nimport java.util.List;\n\
+      \npublic class G1C3_UniversalQuantifierCompliance {\n    record Account(String id, boolean canEdit, boolean\
+      \ hasMfa) {}\n\n    static boolean buggySampleCheck(List<Account> sample) {\n        // Sai: chỉ kiểm tra\
+      \ vài mẫu dương thay vì toàn miền\n        return sample.stream().allMatch(a -> !a.canEdit() || a.hasMfa());\n\
+      \    }\n\n    static List<Account> findViolations(List<Account> allAccounts) {\n        // Kiểm chứng ∀x (P(x)\
+      \ -> Q(x)) bằng cách tìm ∃x (P(x) && !Q(x))\n        return allAccounts.stream()\n                .filter(a\
+      \ -> a.canEdit() && !a.hasMfa())\n                .toList();\n    }\n\n    static void verify(boolean cond,\
+      \ String msg) {\n        if (!cond) throw new AssertionError(msg);\n    }\n\n    public static void main(String[]\
+      \ args) {\n        List<Account> productionAccounts = List.of(\n                new Account(\"admin1\", true,\
+      \ true),\n                new Account(\"viewer1\", false, false),\n                new Account(\"editor_legacy\"\
+      , true, false) // Phản ví dụ duy nhất!\n        );\n\n        // Bộ mẫu chỉ lấy 2 tài khoản đầu -> kết luận\
+      \ sai là tuân thủ 100%\n        verify(buggySampleCheck(productionAccounts.subList(0, 2)), \"Sample nhỏ vượt\
+      \ qua giả tạo\");\n\n        // Kiểm tra toàn miền tìm ra ngay 1 phản ví dụ bác bỏ ∀x\n        List<Account>\
+      \ violations = findViolations(productionAccounts);\n        verify(violations.size() == 1 && violations.get(0).id().equals(\"\
+      editor_legacy\"),\n                \"Phải phát hiện đúng tài khoản vi phạm editor_legacy\");\n\n        //\
+      \ Sau khi khắc phục (bật MFA cho editor_legacy hoặc thu hồi quyền sửa)\n        List<Account> fixedAccounts\
+      \ = List.of(\n                new Account(\"admin1\", true, true),\n                new Account(\"viewer1\"\
+      , false, false),\n                new Account(\"editor_legacy\", true, true)\n        );\n        verify(findViolations(fixedAccounts).isEmpty(),\
+      \ \"Tập vi phạm rỗng mới chứng minh được ∀x\");\n        System.out.println(\"G1C3_UniversalQuantifierCompliance:\
+      \ All checks passed.\");\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và\
+      \ chạy:** `javac G1C3_UniversalQuantifierCompliance.java && java G1C3_UniversalQuantifierCompliance`\n- **Thực\
+      \ hành mở rộng:**\n  1. Thử trường hợp miền rỗng `List.of()` (vacuous truth: không có ai vi phạm nên `∀x (CanEdit(x)\
+      \ → HasMFA(x))` vẫn đúng) và kiểm chứng sự khác nhau nếu dùng `∃x`.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-004
+      - mathematical-foundations-overview-005
+      - mathematical-foundations-overview-008
+      - mathematical-language-008
+      - mathematical-language-009
+      - predicate-logic-005
+      - predicate-logic-003
+      - predicate-logic-009
+      - predicate-logic-010
+      - proof-methods-010
+      - proof-methods-012
+      - models-and-practice-003
+      - models-and-practice-013
+  - index: 4
+    situation: Trong công cụ phân loại yêu cầu hỗ trợ, điều kiện tồn tại ít nhất một nhãn khẩn cấp bị hiểu nhầm
+      thành mọi nhãn đều khẩn cấp; các ticket có nhiều nhãn bị chuyển sai mức ưu tiên.
+    resolve: 'Biểu diễn rõ sự khác biệt giữa hai điều kiện trên tập nhãn của ticket `t`: ''tồn tại ít nhất một nhãn
+      khẩn cấp'' là `∃l ∈ nhãn(t): khẩn_cấp(l)`, còn ''mọi nhãn đều khẩn cấp'' là `∀l ∈ nhãn(t): khẩn_cấp(l)`; sửa
+      hàm kiểm tra sang phép toán `any`/`exists` thay vì `all`/`every`. Áp dụng khi lọc đối tượng có thuộc tính
+      tập hợp.'
+    knowledge: Lượng từ tồn tại (`∃`) chỉ đòi hỏi ít nhất một phần tử trong miền thỏa vị từ, trong khi lượng từ
+      phổ biến (`∀`) đòi hỏi tất cả phần tử đều thỏa. Trên một ticket có nhiều nhãn, `∀` chặt hơn `∃` rất nhiều
+      (chỉ tương đương khi tập có đúng một phần tử).
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nTrên tập nhãn `Labels(t)` của một ticket `t`:\n- **Yêu cầu đúng:**\
+      \ *\"tồn tại ít nhất một nhãn khẩn cấp\"* là lượng từ tồn tại **`∃l ∈ Labels(t): urgent(l)`** (`anyMatch`).\n\
+      - **Lỗi lập trình:** Dùng lượng từ phổ biến **`∀l ∈ Labels(t): urgent(l)`** (`allMatch`).\n- **Phản ví dụ:**\
+      \ Một ticket mang 2 nhãn `[\"urgent\", \"billing\"]` bị `allMatch` trả về `false` (chỉ vì nhãn `\"billing\"\
+      ` không phải `\"urgent\"`), làm ticket khẩn cấp bị tụt xuống mức ưu tiên thấp. Ngược lại, nếu ticket có 0\
+      \ nhãn `[]`, `allMatch` trả `true` (vacuous truth!) gây lỗi nâng cấp oan ticket rỗng.\n\n### 2. Chương trình\
+      \ Java kiểm chứng độc lập\n\n```java\nimport java.util.List;\n\npublic class G1C4_ExistsVsForAllLabels {\n\
+      \    static boolean isUrgent(String label) {\n        return \"urgent\".equalsIgnoreCase(label) || \"p0\"\
+      .equalsIgnoreCase(label);\n    }\n\n    static boolean buggyAllLabelsUrgent(List<String> labels) {\n     \
+      \   // Lỗi ∀: mọi nhãn đều phải urgent (và nguy hiểm hơn: true với list rỗng!)\n        return labels.stream().allMatch(G1C4_ExistsVsForAllLabels::isUrgent);\n\
+      \    }\n\n    static boolean correctAnyLabelUrgent(List<String> labels) {\n        // Đúng ∃: tồn tại ít nhất\
+      \ một nhãn urgent (và false với list rỗng)\n        return labels.stream().anyMatch(G1C4_ExistsVsForAllLabels::isUrgent);\n\
+      \    }\n\n    static void verify(boolean cond, String msg) {\n        if (!cond) throw new AssertionError(msg);\n\
+      \    }\n\n    public static void main(String[] args) {\n        List<String> multiLabelTicket = List.of(\"\
+      urgent\", \"billing\");\n        verify(!buggyAllLabelsUrgent(multiLabelTicket), \"allMatch đánh rớt oan ticket\
+      \ có nhãn billing\");\n        verify(correctAnyLabelUrgent(multiLabelTicket), \"anyMatch phải nhận diện đúng\
+      \ ticket khẩn cấp\");\n\n        // Trường hợp biên tập rỗng: vacuous truth của ∀ so với ∃\n        List<String>\
+      \ emptyLabels = List.of();\n        verify(buggyAllLabelsUrgent(emptyLabels), \"allMatch trên tập rỗng trả\
+      \ true gây nâng ưu tiên oan\");\n        verify(!correctAnyLabelUrgent(emptyLabels), \"anyMatch trên tập rỗng\
+      \ phải trả false\");\n\n        // Chỉ tương đương khi tập có đúng 1 phần tử\n        List<String> single\
+      \ = List.of(\"p0\");\n        verify(buggyAllLabelsUrgent(single) == correctAnyLabelUrgent(single),\n    \
+      \            \"∀ và ∃ chỉ khớp nhau khi tập có đúng 1 phần tử\");\n        System.out.println(\"G1C4_ExistsVsForAllLabels:\
+      \ All checks passed.\");\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và\
+      \ chạy:** `javac G1C4_ExistsVsForAllLabels.java && java G1C4_ExistsVsForAllLabels`\n- **Thực hành mở rộng:**\n\
+      \  1. Thêm quy tắc kết hợp: `∃l: urgent(l) AND ∀l: !spam(l)` cho ticket vừa phải có nhãn khẩn cấp vừa không\
+      \ chứa nhãn spam, kiểm tra với cả tập rỗng `[]`.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-001
+      - mathematical-foundations-overview-004
+      - mathematical-foundations-overview-005
+      - mathematical-language-009
+      - predicate-logic-003
+      - predicate-logic-010
+      - models-and-practice-003
+      - models-and-practice-013
+  - index: 5
+    situation: Một nhóm xây bộ luật chấp thuận đơn nghỉ phép dựa trên điều kiện nếu quản lý phê duyệt thì nhân sự
+      được nghỉ; báo cáo lại suy diễn ngược rằng ai được nghỉ đều đã có phê duyệt của quản lý.
+    resolve: 'Làm rõ trong báo cáo và luật nghiệp vụ: điều kiện `quản_lý_duyệt → được_nghỉ` không loại trừ các nguyên
+      nhân khác dẫn tới `được_nghỉ` (như nghỉ phép tự động, lễ tết). Nếu nghiệp vụ thực sự yêu cầu cả hai chiều,
+      phải bổ sung luật điều kiện cần và đủ `được_nghỉ ↔ quản_lý_duyệt` (hoặc truy vết nguồn gốc phê duyệt cho mọi
+      bản ghi nghỉ phép).'
+    knowledge: Từ mệnh đề kéo theo `P → Q`, suy ra mệnh đề đảo `Q → P` là ngụy biện khẳng định hậu kiện (affirming
+      the consequent). Một mệnh đề kéo theo chỉ tương đương logic với mệnh đề phản đảo (`¬Q → ¬P`), chứ không tương
+      đương với mệnh đề đảo.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nLuật nghiệp vụ cho sẵn có dạng kéo theo: **`Approved(x) → OnLeave(x)`**\
+      \ (*nếu quản lý duyệt thì được nghỉ*). Suy diễn ngược trong báo cáo rằng **`OnLeave(x) → Approved(x)`** (*ai\
+      \ được nghỉ đều đã có quản lý duyệt*) mắc **ngụy biện khẳng định hậu kiện (affirming the consequent)**.\n\n\
+      - **Phản ví dụ:** Nhân viên nghỉ theo chế độ nghỉ lễ quốc gia hoặc nghỉ ốm khẩn cấp tự động (`Approved = false,\
+      \ OnLeave = true`) vẫn thỏa hoàn toàn luật `Approved → OnLeave` (vì `false → true` mang giá trị **`true`**!),\
+      \ nhưng lại bác bỏ mệnh đề đảo `OnLeave → Approved`.\n- **Hệ quả đúng:** Chỉ có mệnh đề phản đảo `¬OnLeave(x)\
+      \ → ¬Approved(x)` (ai không được nghỉ thì chắc chắn chưa được duyệt) mới tương đương logic. Muốn kết luận\
+      \ hai chiều, hệ thống phải ép luật song điều kiện `OnLeave(x) ↔ Approved(x)`.\n\n### 2. Chương trình Java\
+      \ kiểm chứng độc lập\n\n```java\nimport java.util.List;\n\npublic class G1C5_ImplicationVsConverse {\n   \
+      \ record LeaveRecord(String emp, boolean managerApproved, boolean autoHoliday, boolean onLeave) {}\n\n   \
+      \ static boolean implies(boolean p, boolean q) { return !p || q; }\n    static boolean iff(boolean p, boolean\
+      \ q) { return p == q; }\n\n    static void verify(boolean cond, String msg) {\n        if (!cond) throw new\
+      \ AssertionError(msg);\n    }\n\n    public static void main(String[] args) {\n        // Mô hình thực tế:\
+      \ onLeave = managerApproved || autoHoliday\n        List<LeaveRecord> records = List.of(\n               \
+      \ new LeaveRecord(\"An\", true, false, true),\n                new LeaveRecord(\"Binh\", false, true, true),\
+      \  // Phản ví dụ cho chiều đảo!\n                new LeaveRecord(\"Chi\", false, false, false)\n        );\n\
+      \n        // Luật gốc (Approved -> OnLeave) và phản đảo (!OnLeave -> !Approved) luôn đúng trên mọi bản ghi\n\
+      \        for (LeaveRecord r : records) {\n            boolean rule = implies(r.managerApproved(), r.onLeave());\n\
+      \            boolean contrapositive = implies(!r.onLeave(), !r.managerApproved());\n            verify(rule\
+      \ && contrapositive && (rule == contrapositive),\n                    \"Luật gốc và phản đảo phải đúng đồng\
+      \ thời tại \" + r.emp());\n        }\n\n        // Bác bỏ ngụy biện mệnh đề đảo (OnLeave -> Approved) bằng\
+      \ bản ghi \"Binh\"\n        boolean converseHoldsForAll = records.stream()\n                .allMatch(r ->\
+      \ implies(r.onLeave(), r.managerApproved()));\n        verify(!converseHoldsForAll, \"Mệnh đề đảo OnLeave\
+      \ -> Approved bị bác bỏ bởi ca nghỉ tự động\");\n\n        // Kiểm chứng nếu yêu cầu tương đương hai chiều\
+      \ (iff) thì mọi bản ghi phải không có ngoại lệ\n        boolean strictIff = records.stream().allMatch(r ->\
+      \ iff(r.managerApproved(), r.onLeave()));\n        verify(!strictIff, \"Không thể kết luận iff khi còn nguồn\
+      \ nghỉ autoHoliday\");\n        System.out.println(\"G1C5_ImplicationVsConverse: All checks passed.\");\n\
+      \    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và chạy:** `javac G1C5_ImplicationVsConverse.java\
+      \ && java G1C5_ImplicationVsConverse`\n- **Thực hành mở rộng:**\n  1. Loại bỏ nguồn `autoHoliday` (mọi `onLeave`\
+      \ chỉ từ `managerApproved`) và kiểm chứng cả `implies(onLeave, managerApproved)` lẫn `iff` đều đạt `true`.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-004
+      - mathematical-foundations-overview-005
+      - mathematical-language-008
+      - mathematical-language-009
+      - propositional-logic-003
+      - propositional-logic-008
+      - propositional-logic-004
+      - proof-methods-013
+      - proof-methods-003
+      - proof-methods-005
+      - models-and-practice-013
+  - index: 6
+    situation: Dự án bảo mật cần đánh giá xem hai biểu thức kiểm tra quyền có thực sự tương đương với mọi tổ hợp
+      vai trò và trạng thái tài khoản, thay vì chỉ với các dữ liệu thử nghiệm phổ biến.
+    resolve: Biểu diễn hai biểu thức phân quyền dưới dạng công thức mệnh đề trên cùng tập biến vai trò và trạng
+      thái tài khoản, sau đó kiểm tra tương đương logic trên toàn bộ `2^n` tổ hợp bằng bảng chân trị, chuẩn hóa
+      về dạng chuẩn tắc hội/tuyển (CNF/DNF), hoặc dùng bộ giải SAT/SMT để tìm phản ví dụ nếu tồn tại tổ hợp cho
+      kết quả khác nhau. Áp dụng khi refactor hoặc gộp luật kiểm soát truy cập phức tạp.
+    knowledge: Hai biểu thức logic `E1` và `E2` tương đương logic (`E1 ≡ E2`) khi và chỉ khi `E1 ↔ E2` là hằng đúng
+      (tautology) trên mọi phép gán chân trị khả dĩ. Kiểm thử trên các ca phổ biến chỉ kiểm tra một tập con của
+      không gian trạng thái và dễ bỏ sót góc biên.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nHai biểu thức kiểm soát truy cập `E1` và `E2` chỉ được xem là\
+      \ tương đương (`E1 ≡ E2`) khi `E1 ↔ E2` là **hằng đúng (tautology)** trên toàn bộ `2^n` phép gán chân trị\
+      \ khả dĩ của `n` biến vai trò/trạng thái.\n\n- **Lỗi của kiểm thử tập mẫu:** Bộ test chỉ thử các vai trò phổ\
+      \ biến (ví dụ `isAdmin = true` hoặc `isOwner = true` khi tài khoản đang hoạt động), hoàn toàn bỏ sót trường\
+      \ hợp góc biên như tài khoản `isSuspended = true` nhưng lại có vai trò `isAuditor = true`.\n- **Giải pháp\
+      \ tổng quát:** Quét vét cạn toàn bộ không gian trạng thái `2^n` (với `n` nhỏ/vừa) hoặc chuẩn hóa về dạng chuẩn\
+      \ tắc để tìm ngay **phản ví dụ đầu tiên** nơi `E1(x) != E2(x)`.\n\n### 2. Chương trình Java kiểm chứng độc\
+      \ lập\n\n```java\nimport java.util.ArrayList;\nimport java.util.List;\n\npublic class G1C6_PolicyEquivalenceChecker\
+      \ {\n    // Biểu thức cũ: Admin hoặc (Owner và không bị khóa), nhưng quên chặn Auditor khi bị khóa\n    static\
+      \ boolean policyOld(boolean admin, boolean owner, boolean auditor, boolean suspended) {\n        return (admin\
+      \ || owner) && !suspended || auditor;\n    }\n\n    // Biểu thức sau refactor: đặt !suspended bao ra ngoài\
+      \ toàn bộ!\n    static boolean policyRefactored(boolean admin, boolean owner, boolean auditor, boolean suspended)\
+      \ {\n        return (admin || owner || auditor) && !suspended;\n    }\n\n    static void verify(boolean cond,\
+      \ String msg) {\n        if (!cond) throw new AssertionError(msg);\n    }\n\n    public static void main(String[]\
+      \ args) {\n        // Các ca thử nghiệm phổ biến (đều chưa bật suspended cùng auditor) -> lọt lỗi!\n     \
+      \   verify(policyOld(true, false, false, false) == policyRefactored(true, false, false, false), \"Common case\
+      \ 1\");\n        verify(policyOld(false, true, false, true) == policyRefactored(false, true, false, true),\
+      \ \"Common case 2\");\n\n        // Quét toàn bộ 2^4 = 16 tổ hợp để kiểm chứng tautology (E1 <-> E2)\n   \
+      \     List<String> counterExamples = new ArrayList<>();\n        for (int mask = 0; mask < 16; mask++) {\n\
+      \            boolean admin = (mask & 8) != 0;\n            boolean owner = (mask & 4) != 0;\n            boolean\
+      \ auditor = (mask & 2) != 0;\n            boolean suspended = (mask & 1) != 0;\n            if (policyOld(admin,\
+      \ owner, auditor, suspended) != policyRefactored(admin, owner, auditor, suspended)) {\n                counterExamples.add(String.format(\"\
+      (admin=%b,owner=%b,auditor=%b,suspended=%b)\",\n                        admin, owner, auditor, suspended));\n\
+      \            }\n        }\n\n        // Phải tìm được 4 phản ví dụ (khi auditor=true && suspended=true)\n\
+      \        verify(counterExamples.size() == 4, \"Phải phát hiện đúng 4 góc biên sai khác\");\n\n        // Sau\
+      \ khi sửa policyOld đồng bộ !suspended ra ngoài -> phải tương đương tuyệt đối 16/16\n        for (int mask\
+      \ = 0; mask < 16; mask++) {\n            boolean a = (mask & 8) != 0, o = (mask & 4) != 0, u = (mask & 2)\
+      \ != 0, s = (mask & 1) != 0;\n            boolean e1 = ((a || o) && !s) || (u && !s);\n            boolean\
+      \ e2 = policyRefactored(a, o, u, s);\n            verify(e1 == e2, \"Sau sửa phải là tautology tại mask=\"\
+      \ + mask);\n        }\n        System.out.println(\"G1C6_PolicyEquivalenceChecker: All checks passed.\");\n\
+      \    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và chạy:** `javac G1C6_PolicyEquivalenceChecker.java\
+      \ && java G1C6_PolicyEquivalenceChecker`\n- **Thực hành mở rộng:**\n  1. Thêm biến thứ 5 `mfaVerified` và\
+      \ viết hàm tổng quát in ra bảng phản ví dụ bất kỳ khi hai hàm `Predicate` không tương đương.\n"
+    readmeRelated:
+      anchorList:
+      - propositional-logic-005
+      - propositional-logic-006
+      - propositional-logic-004
+      - propositional-logic-009
+      - propositional-logic-011
+      - proof-methods-012
+      - boolean-algebra-003
+      - boolean-algebra-004
+      - boolean-algebra-005
+  - index: 7
+    situation: Một luồng xác minh danh tính cho phép truy cập khi không tồn tại lý do từ chối; lập trình viên dịch
+      điều kiện thành tồn tại một lý do chấp thuận và làm thay đổi ý nghĩa logic của chính sách.
+    resolve: 'Khôi phục đúng dạng phủ định của lượng từ tồn tại: `¬(∃r: lý_do_từ_chối(r))` tương đương với `∀r:
+      ¬lý_do_từ_chối(r)` (mọi kiểm tra đều không có lý do từ chối), tuyệt đối không thay bằng ''tồn tại một lý do
+      chấp thuận'' (`∃r: chấp_thuận(r)`). Khi viết quy tắc chính sách, kiểm tra rõ trường hợp mặc định cho phép
+      (default-allow) hay mặc định từ chối (default-deny).'
+    knowledge: Theo quy tắc phủ định lượng từ, `¬(∃x P(x)) ≡ ∀x ¬P(x)`. Việc đổi từ phủ định tồn tại một phản chứng
+      sang tồn tại một bằng chứng dương làm đảo ngược giả định mặc định của hệ thống từ cho phép khi không vi phạm
+      sang cho phép chỉ cần thỏa một điều kiện, gây sai lệch chính sách bảo mật.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nQuy tắc phủ định lượng từ tồn tại khẳng định: **`¬(∃r: Denied(r))\
+      \ ≡ ∀r: ¬Denied(r)`** (*không có bất kỳ lý do từ chối nào* tương đương với *mọi quy tắc kiểm tra đều không\
+      \ từ chối*).\n\n- **Sai lầm dịch thuật logic:** Lập trình viên đổi thành `∃r: Approved(r)` (*tồn tại một lý\
+      \ do chấp thuận*). Điều này đảo ngược bản chất chính sách:\n  1. **Trường hợp 1 (vừa có lý do chấp thuận vừa\
+      \ có lý do từ chối):** Ví dụ danh sách kiểm tra gồm `[PASS_KYC, DENY_SANCTIONED]`. Chính sách đúng `∀r: !denied(r)`\
+      \ phải **từ chối**, nhưng `∃r: approved(r)` lại **cho phép**!\n  2. **Trường hợp 2 (tập kiểm tra rỗng `[]`):**\
+      \ Chính sách *default-allow* (`!∃ denied`) cho phép, trong khi *default-deny* (`∃ approved`) lại từ chối.\n\
+      \n### 2. Chương trình Java kiểm chứng độc lập\n\n```java\nimport java.util.List;\n\npublic class G1C7_QuantifierNegationPolicy\
+      \ {\n    enum CheckOutcome { APPROVED, NEUTRAL, DENIED }\n\n    static boolean buggyAllowIfAnyApproved(List<CheckOutcome>\
+      \ checks) {\n        // Sai: đổi !(∃ denied) thành (∃ approved)\n        return checks.stream().anyMatch(c\
+      \ -> c == CheckOutcome.APPROVED);\n    }\n\n    static boolean correctAllowIfNoDenied(List<CheckOutcome> checks)\
+      \ {\n        // Đúng: ¬(∃r: DENIED(r)) ≡ ∀r: ¬DENIED(r)\n        return checks.stream().noneMatch(c -> c ==\
+      \ CheckOutcome.DENIED);\n    }\n\n    static boolean equivalentUniversalForm(List<CheckOutcome> checks) {\n\
+      \        return checks.stream().allMatch(c -> c != CheckOutcome.DENIED);\n    }\n\n    static void verify(boolean\
+      \ cond, String msg) {\n        if (!cond) throw new AssertionError(msg);\n    }\n\n    public static void\
+      \ main(String[] args) {\n        // Phản ví dụ 1: có một bước APPROVED nhưng bước khác lại DENIED (rủi ro\
+      \ bảo mật nghiêm trọng!)\n        List<CheckOutcome> mixed = List.of(CheckOutcome.APPROVED, CheckOutcome.DENIED);\n\
+      \        verify(buggyAllowIfAnyApproved(mixed), \"Logic lỗi lại cho phép dù có DENIED!\");\n        verify(!correctAllowIfNoDenied(mixed),\
+      \ \"Logic chuẩn phải chặn khi có bất kỳ DENIED nào\");\n\n        // Phản ví dụ 2: chỉ có NEUTRAL (không có\
+      \ DENIED)\n        List<CheckOutcome> neutralOnly = List.of(CheckOutcome.NEUTRAL);\n        verify(!buggyAllowIfAnyApproved(neutralOnly),\
+      \ \"Logic lỗi chặn oan khi chỉ có NEUTRAL\");\n        verify(correctAllowIfNoDenied(neutralOnly), \"Default-allow\
+      \ phải cho qua khi không có DENIED\");\n\n        // Kiểm chứng tương đương ¬(∃x P(x)) ≡ ∀x ¬P(x)\n      \
+      \  for (List<CheckOutcome> sample : List.of(mixed, neutralOnly, List.<CheckOutcome>of(), List.of(CheckOutcome.APPROVED)))\
+      \ {\n            verify(correctAllowIfNoDenied(sample) == equivalentUniversalForm(sample),\n             \
+      \       \"Vi phạm luật phủ định lượng từ!\");\n        }\n        System.out.println(\"G1C7_QuantifierNegationPolicy:\
+      \ All checks passed.\");\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và\
+      \ chạy:** `javac G1C7_QuantifierNegationPolicy.java && java G1C7_QuantifierNegationPolicy`\n- **Thực hành\
+      \ mở rộng:**\n  1. Nếu nghiệp vụ thực sự yêu cầu **Default-Deny** (phải có ít nhất 1 `APPROVED` VÀ không có\
+      \ `DENIED`), hãy viết và kiểm chứng biểu thức `(∃r: APPROVED) ∧ (∀r: ¬DENIED)` trên cả 4 danh sách mẫu.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-004
+      - mathematical-foundations-overview-005
+      - mathematical-language-009
+      - predicate-logic-005
+      - predicate-logic-007
+      - predicate-logic-010
+      - predicate-logic-011
+      - models-and-practice-003
+      - models-and-practice-013
+- groupID: 2
+  groupName: Tập hợp và các phép toán tập hợp
+  cases:
+  - index: 0
+    situation: Nhóm dùng tập hợp để mô hình hóa sinh viên đủ điều kiện tham gia hai kỳ thi; dashboard hiển thị tổng
+      số theo từng tập nhưng tính sai số người tham gia ít nhất một kỳ vì đếm trùng giao.
+    resolve: Áp dụng công thức cộng hợp tập cho hai tập hữu hạn `|A ∪ B| = |A| + |B| - |A ∩ B|` trên dashboard,
+      hoặc thực hiện phép hợp tập (`UNION` / `Set`) trên mã định danh sinh viên trước khi đếm kích thước `|A ∪ B|`.
+      Cách này loại bỏ hoàn toàn phần đếm trùng những sinh viên đủ điều kiện cả hai kỳ thi.
+    knowledge: Theo nguyên lý bao hàm - loại trừ (Inclusion-Exclusion Principle), tổng lực lượng của từng tập chỉ
+      bằng lực lượng của hợp khi các tập rời nhau (`A ∩ B = ∅`). Khi giao khác rỗng, mỗi phần tử thuộc `A ∩ B` bị
+      đếm hai lần nếu cộng trực tiếp `|A| + |B|`.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nTheo **nguyên lý bao hàm – loại trừ (Inclusion–Exclusion Principle)**\
+      \ cho hai tập hữu hạn `A` và `B`:\n`|A ∪ B| = |A| + |B| - |A ∩ B|`.\n\n- **Nguyên nhân lỗi:** Dashboard cộng\
+      \ trực tiếp `|A| + |B|`, khiến mỗi sinh viên đủ điều kiện cả hai kỳ thi (nằm trong phần giao `A ∩ B`) bị đếm\
+      \ **2 lần**.\n- **Phản ví dụ:** `A = {\"SV01\", \"SV02\", \"SV03\"}` (`|A|=3`) và `B = {\"SV02\", \"SV03\"\
+      , \"SV04\"}` (`|B|=3`). Số người tham gia ít nhất một kỳ thực tế là `|{SV01, SV02, SV03, SV04}| = 4`, nhưng\
+      \ phép cộng trực tiếp báo `3 + 3 = 6` (lệch `|A ∩ B| = 2`).\n\n### 2. Chương trình Java kiểm chứng độc lập\n\
+      \n```java\nimport java.util.HashSet;\nimport java.util.Set;\n\npublic class G2C0_InclusionExclusionUnion {\n\
+      \    static int buggyUnionCount(Set<String> examA, Set<String> examB) {\n        // Lỗi: cộng trực tiếp kích\
+      \ thước hai tập không rời nhau\n        return examA.size() + examB.size();\n    }\n\n    static int inclusionExclusionCount(Set<String>\
+      \ examA, Set<String> examB) {\n        Set<String> intersection = new HashSet<>(examA);\n        intersection.retainAll(examB);\n\
+      \        return examA.size() + examB.size() - intersection.size();\n    }\n\n    static int setUnionCount(Set<String>\
+      \ examA, Set<String> examB) {\n        Set<String> union = new HashSet<>(examA);\n        union.addAll(examB);\n\
+      \        return union.size();\n    }\n\n    static void verify(boolean cond, String msg) {\n        if (!cond)\
+      \ throw new AssertionError(msg);\n    }\n\n    public static void main(String[] args) {\n        Set<String>\
+      \ examA = Set.of(\"SV01\", \"SV02\", \"SV03\");\n        Set<String> examB = Set.of(\"SV02\", \"SV03\", \"\
+      SV04\");\n\n        // Phản ví dụ đếm trùng\n        verify(buggyUnionCount(examA, examB) == 6, \"Hàm lỗi\
+      \ đếm trùng thành 6\");\n        verify(inclusionExclusionCount(examA, examB) == 4, \"Bao hàm-loại trừ phải\
+      \ cho 4\");\n        verify(setUnionCount(examA, examB) == 4, \"Hợp tập phải cho 4\");\n\n        // Trường\
+      \ hợp rời nhau: |A ∩ B| = 0 -> hai công thức bằng nhau\n        Set<String> disjointB = Set.of(\"SV05\", \"\
+      SV06\");\n        verify(buggyUnionCount(examA, disjointB) == setUnionCount(examA, disjointB),\n         \
+      \       \"Khi giao rỗng mới được cộng trực tiếp\");\n        System.out.println(\"G2C0_InclusionExclusionUnion:\
+      \ All checks passed.\");\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và\
+      \ chạy:** `javac G2C0_InclusionExclusionUnion.java && java G2C0_InclusionExclusionUnion`\n- **Thực hành mở\
+      \ rộng:**\n  1. Mở rộng công thức cho 3 kỳ thi `|A ∪ B ∪ C| = |A| + |B| + |C| - |A∩B| - |B∩C| - |A∩C| + |A∩B∩C|`\
+      \ và kiểm chứng bằng `Set` hợp trên dữ liệu có người thi cả 3 kỳ.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-005
+      - sets-003
+      - sets-011
+      - cardinality-and-infinity-001
+      - counting-principles-002
+      - counting-principles-013
+      - advanced-combinatorics-001
+      - models-and-practice-005
+  - index: 1
+    situation: Khi hợp nhất danh sách thành viên từ hai tổ chức, phần mềm giữ lại bản ghi trùng email và báo số
+      thành viên tăng bất thường; đội cần xác định quy tắc bằng nhau của phần tử trong tập.
+    resolve: Định nghĩa tường minh quan hệ tương đương xác định danh tính phần tử trong tập hợp (ví dụ chuẩn hóa
+      `email.trim().toLowerCase()` làm khóa bằng nhau và cài đặt đồng nhất `equals`/`hashCode` hoặc ràng buộc khóa
+      duy nhất ở tầng lưu trữ) trước khi thực hiện phép hợp `A ∪ B`. Áp dụng khi tích hợp dữ liệu người dùng từ
+      nhiều nguồn khác nhau.
+    knowledge: Theo định nghĩa toán học, tập hợp (set) không chứa phần tử trùng lặp và tính thành viên phụ thuộc
+      hoàn toàn vào phép so sánh bằng nhau giữa các phần tử. Nếu lớp biểu diễn so sánh theo tham chiếu đối tượng
+      hoặc bản ghi chứa các thuộc tính phụ khác nhau thay vì khóa định danh (email chuẩn hóa), phép hợp sẽ không
+      khử được trùng lặp.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nMột **tập hợp toán học** không chứa phần tử trùng lặp và tính\
+      \ duy nhất phụ thuộc hoàn toàn vào **quan hệ bằng nhau (equivalence)** của phần tử.\n\n- **Nguyên nhân lỗi:**\
+      \ Khi hợp nhất thành viên từ hai tổ chức, mỗi bản ghi `Member` mang thêm trường phụ (`orgName`, `joinedAt`)\
+      \ hoặc email khác chữ hoa/khoảng trắng (`\"An@Example.com \"` vs `\"an@example.com\"`). Nếu dùng `equals`/`hashCode`\
+      \ mặc định trên toàn bộ các trường (hoặc theo tham chiếu object), `Set` xem hai bản ghi của cùng một người\
+      \ là **hai phần tử khác nhau**, gây phình số lượng thành viên.\n- **Giải pháp:** Định nghĩa danh tính tập\
+      \ hợp theo **khóa chuẩn hóa `email.trim().toLowerCase(Locale.ROOT)`** (đồng bộ `equals`/`hashCode` hoặc tách\
+      \ `Map<String, Member>` theo khóa chuẩn hóa).\n\n### 2. Chương trình Java kiểm chứng độc lập\n\n```java\n\
+      import java.util.*;\n\npublic class G2C1_SetElementIdentity {\n    record RawMember(String org, String email)\
+      \ {}\n\n    static final class NormalizedMember {\n        final String canonicalEmail;\n        final Set<String>\
+      \ orgs = new LinkedHashSet<>();\n\n        NormalizedMember(String email, String org) {\n            this.canonicalEmail\
+      \ = normalizeEmail(email);\n            this.orgs.add(org);\n        }\n\n        static String normalizeEmail(String\
+      \ raw) {\n            return raw.trim().toLowerCase(Locale.ROOT);\n        }\n\n        @Override\n      \
+      \  public boolean equals(Object o) {\n            return (o instanceof NormalizedMember other) && canonicalEmail.equals(other.canonicalEmail);\n\
+      \        }\n\n        @Override\n        public int hashCode() {\n            return canonicalEmail.hashCode();\n\
+      \        }\n    }\n\n    static void verify(boolean cond, String msg) {\n        if (!cond) throw new AssertionError(msg);\n\
+      \    }\n\n    public static void main(String[] args) {\n        List<RawMember> orgA = List.of(\n        \
+      \        new RawMember(\"OrgA\", \"An.Nguyen@Mail.com \"),\n                new RawMember(\"OrgA\", \"binh@mail.com\"\
+      )\n        );\n        List<RawMember> orgB = List.of(\n                new RawMember(\"OrgB\", \"an.nguyen@mail.com\"\
+      ), // Cùng 1 người với OrgA!\n                new RawMember(\"OrgB\", \"chi@mail.com\")\n        );\n\n  \
+      \      // Cách sai: Set<RawMember> dựa trên cả org và email thô -> 4 phần tử!\n        Set<RawMember> buggyUnion\
+      \ = new HashSet<>(orgA);\n        buggyUnion.addAll(orgB);\n        verify(buggyUnion.size() == 4, \"Union\
+      \ thô giữ nhầm bản ghi trùng thành 4\");\n\n        // Cách đúng: đồng bộ identity theo email chuẩn hóa\n\
+      \        Set<NormalizedMember> exactUnion = new HashSet<>();\n        for (RawMember m : orgA) exactUnion.add(new\
+      \ NormalizedMember(m.email(), m.org()));\n        for (RawMember m : orgB) exactUnion.add(new NormalizedMember(m.email(),\
+      \ m.org()));\n        verify(exactUnion.size() == 3, \"Phép hợp chuẩn phải khử trùng còn đúng 3 thành viên\"\
+      );\n        System.out.println(\"G2C1_SetElementIdentity: All checks passed.\");\n    }\n}\n```\n\n### 3.\
+      \ Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và chạy:** `javac G2C1_SetElementIdentity.java && java\
+      \ G2C1_SetElementIdentity`\n- **Thực hành mở rộng:**\n  1. Dùng `Map<String, NormalizedMember>` khi hợp nhất\
+      \ để gộp luôn danh sách `orgs` của những người tham gia cả hai tổ chức thay vì chỉ giữ bản ghi đến trước.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-005
+      - mathematical-foundations-overview-007
+      - mathematical-language-003
+      - sets-001
+      - sets-003
+      - sets-010
+      - relations-007
+      - relations-008
+      - models-and-practice-002
+  - index: 2
+    situation: Ứng dụng phân nhóm khách hàng có các tập khách VIP, khách đăng ký gói năm và khách đang dùng thử;
+      người làm báo cáo nhầm phần bù của một tập với hiệu của hai tập khi thiết kế bộ lọc.
+    resolve: Xác định tường minh tập vũ trụ `U` (ví dụ toàn bộ khách hàng) khi tính phần bù `A^c = U \ A`, còn khi
+      muốn lọc khách thuộc nhóm này nhưng không thuộc nhóm kia thì dùng phép hiệu hai tập `A \ B = A ∩ B^c` (ví
+      dụ khách VIP nhưng không dùng thử). Ghi rõ tập tham chiếu trong định nghĩa mọi bộ lọc báo cáo.
+    knowledge: Phần bù tuyệt đối (`A^c`) luôn phụ thuộc vào tập vũ trụ `U` được chọn (`U \ A`), trong khi hiệu tương
+      đối (`A \ B`) chỉ lấy các phần tử thuộc `A` mà không thuộc `B`. Nhầm lẫn hai phép toán khiến bộ lọc lấy thừa
+      toàn bộ khách hàng ngoài `A` hoặc loại nhầm tập con ngoài ý muốn.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nPhép **phần bù tuyệt đối `B^c = U \\ B`** phụ thuộc hoàn toàn\
+      \ vào **tập vũ trụ `U`**, còn phép **hiệu hai tập `A \\ B = A ∩ B^c`** chỉ lấy các phần tử nằm trong `A` và\
+      \ không nằm trong `B`.\n\n- **Nguyên nhân lỗi:** Khi báo cáo muốn lọc *\"khách VIP (`A`) nhưng không đang\
+      \ dùng thử (`B`)\"*, người làm báo cáo lại viết bộ lọc lấy **`U \\ B` (phần bù của tập dùng thử trên toàn\
+      \ bộ vũ trụ khách hàng)**.\n- **Phản ví dụ:** Trong vũ trụ `U = {u1(VIP), u2(VIP+Trial), u3(Trial), u4(Thường)}`,\
+      \ tập đúng `A \\ B` chỉ gồm `{u1}` (1 người). Nhưng phép phần bù `U \\ B` lại trả về `{u1, u4}`, kéo nhầm\
+      \ cả khách hàng thường `u4` vào danh sách VIP!\n\n### 2. Chương trình Java kiểm chứng độc lập\n\n```java\n\
+      import java.util.HashSet;\nimport java.util.Set;\n\npublic class G2C2_ComplementVsDifference {\n    static\
+      \ Set<String> complement(Set<String> universe, Set<String> b) {\n        // B^c = U \\ B\n        Set<String>\
+      \ res = new HashSet<>(universe);\n        res.removeAll(b);\n        return res;\n    }\n\n    static Set<String>\
+      \ difference(Set<String> a, Set<String> b) {\n        // A \\ B = A ∩ B^c\n        Set<String> res = new HashSet<>(a);\n\
+      \        res.removeAll(b);\n        return res;\n    }\n\n    static void verify(boolean cond, String msg)\
+      \ {\n        if (!cond) throw new AssertionError(msg);\n    }\n\n    public static void main(String[] args)\
+      \ {\n        Set<String> universe = Set.of(\"u1_vip\", \"u2_vip_trial\", \"u3_trial\", \"u4_regular\");\n\
+      \        Set<String> vip = Set.of(\"u1_vip\", \"u2_vip_trial\");\n        Set<String> trial = Set.of(\"u2_vip_trial\"\
+      , \"u3_trial\");\n\n        // Sai: dùng phần bù B^c thay cho hiệu A \\ B\n        Set<String> wrongFilter\
+      \ = complement(universe, trial);\n        verify(wrongFilter.contains(\"u4_regular\"), \"Phần bù U \\\\ Trial\
+      \ kéo nhầm khách thường u4\");\n\n        // Đúng: A \\ B và kiểm chứng đẳng thức A \\ B == A ∩ (U \\ B)\n\
+      \        Set<String> expected = difference(vip, trial);\n        verify(expected.equals(Set.of(\"u1_vip\"\
+      )), \"VIP không dùng thử chỉ có u1_vip\");\n\n        Set<String> viaIntersection = new HashSet<>(vip);\n\
+      \        viaIntersection.retainAll(wrongFilter);\n        verify(viaIntersection.equals(expected), \"Phải\
+      \ thỏa đẳng thức A \\\\ B = A ∩ B^c\");\n        System.out.println(\"G2C2_ComplementVsDifference: All checks\
+      \ passed.\");\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và chạy:** `javac\
+      \ G2C2_ComplementVsDifference.java && java G2C2_ComplementVsDifference`\n- **Thực hành mở rộng:**\n  1. Viết\
+      \ bộ lọc cho *\"khách hàng ở ít nhất một trong hai nhóm VIP hoặc gói năm (`A ∪ C`), ngoại trừ nhóm dùng thử\
+      \ (`B`)\"* và kiểm chứng `(A ∪ C) \\ B == (A \\ B) ∪ (C \\ B)`.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-005
+      - sets-002
+      - sets-003
+      - boolean-algebra-001
+      - boolean-algebra-009
+      - models-and-practice-002
+  - index: 3
+    situation: Nhóm khảo sát muốn chứng minh tập nhân viên có thể truy cập dữ liệu nhạy cảm là tập con của tập đã
+      qua đào tạo; một quyền kế thừa qua nhóm làm phát sinh trường hợp ngoại lệ.
+    resolve: Liệt kê đầy đủ cả quyền trực tiếp lẫn quyền kế thừa qua vai trò/nhóm để dựng đúng tập `A` (nhân viên
+      truy cập được dữ liệu nhạy cảm), sau đó đối chiếu từng phần tử với tập `B` (đã qua đào tạo) để tìm hiệu tập
+      `A \ B`. Chỉ khi `A \ B = ∅` mới kết luận `A ⊆ B`; các phần tử nằm trong `A \ B` chính là ngoại lệ cần thu
+      hồi quyền hoặc yêu cầu đào tạo bổ sung.
+    knowledge: Tập `A` là tập con của `B` (`A ⊆ B`) khi và chỉ khi `∀x (x ∈ A → x ∈ B)`, tương đương `A \ B = ∅`.
+      Sự tồn tại của dù chỉ một phần tử ngoại lệ trong `A \ B` (do quyền gián tiếp bị bỏ sót khi lập tập `A`) bác
+      bỏ quan hệ tập con.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nMối quan hệ tập con **`A ⊆ B`** chỉ đúng khi `∀x (x ∈ A → x ∈\
+      \ B)`, hay tương đương **`A \\ B = ∅`**.\n\n- **Nguyên nhân lỗi:** Khi dựng tập `A` (nhân viên có quyền truy\
+      \ cập dữ liệu nhạy cảm), đội khảo sát chỉ kiểm tra quyền gán trực tiếp trên từng nhân viên mà **bỏ sót quyền\
+      \ kế thừa thông qua vai trò/nhóm (`Role -> Permission`)**.\n- **Phản ví dụ:** Nhân viên `nv_intern` không\
+      \ có quyền trực tiếp, nhưng thuộc nhóm `OpsSupport` vốn được gán quyền đọc dữ liệu nhạy cảm, trong khi `nv_intern`\
+      \ chưa nằm trong tập `B` (đã qua đào tạo). Khi mở rộng đầy đủ bao đóng kế thừa, `nv_intern ∈ A \\ B` lập tức\
+      \ lộ diện là ngoại lệ bác bỏ `A ⊆ B`.\n\n### 2. Chương trình Java kiểm chứng độc lập\n\n```java\nimport java.util.*;\n\
+      \npublic class G2C3_SubsetComplianceAudit {\n    static Set<String> computeEffectiveAccess(Set<String> directAccess,\n\
+      \                                              Map<String, Set<String>> userRoles,\n                     \
+      \                         Set<String> sensitiveRoles) {\n        Set<String> effective = new HashSet<>(directAccess);\n\
+      \        for (var entry : userRoles.entrySet()) {\n            for (String role : entry.getValue()) {\n  \
+      \              if (sensitiveRoles.contains(role)) {\n                    effective.add(entry.getKey());\n\
+      \                }\n            }\n        }\n        return effective;\n    }\n\n    static void verify(boolean\
+      \ cond, String msg) {\n        if (!cond) throw new AssertionError(msg);\n    }\n\n    public static void\
+      \ main(String[] args) {\n        Set<String> directAccess = Set.of(\"alice\", \"bob\");\n        Map<String,\
+      \ Set<String>> userRoles = Map.of(\n                \"alice\", Set.of(\"Admin\"),\n                \"bob\"\
+      , Set.of(\"Engineer\"),\n                \"charlie_intern\", Set.of(\"OpsSupport\") // Kế thừa quyền nhạy\
+      \ cảm qua nhóm!\n        );\n        Set<String> sensitiveRoles = Set.of(\"Admin\", \"OpsSupport\");\n   \
+      \     Set<String> trained = Set.of(\"alice\", \"bob\"); // charlie_intern CHƯA qua đào tạo\n\n        // Kiểm\
+      \ tra thiếu kế thừa: directAccess \\ trained = ∅ (ngộ nhận là tuân thủ!)\n        Set<String> naiveGap = new\
+      \ HashSet<>(directAccess);\n        naiveGap.removeAll(trained);\n        verify(naiveGap.isEmpty(), \"Kiểm\
+      \ tra thiếu quyền kế thừa cho kết quả rỗng giả tạo\");\n\n        // Kiểm tra đầy đủ A \\ B: phát hiện charlie_intern\
+      \ ∈ A \\ B\n        Set<String> fullAccess = computeEffectiveAccess(directAccess, userRoles, sensitiveRoles);\n\
+      \        Set<String> gap = new HashSet<>(fullAccess);\n        gap.removeAll(trained);\n        verify(gap.equals(Set.of(\"\
+      charlie_intern\")), \"Phải phát hiện charlie_intern trong A \\\\ B\");\n\n        // Khắc phục: thu hồi OpsSupport\
+      \ của charlie_intern -> A \\ B = ∅ -> A ⊆ B\n        fullAccess.remove(\"charlie_intern\");\n        verify(trained.containsAll(fullAccess),\
+      \ \"Chỉ kết luận A ⊆ B khi A \\\\ B = ∅\");\n        System.out.println(\"G2C3_SubsetComplianceAudit: All\
+      \ checks passed.\");\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và chạy:**\
+      \ `javac G2C3_SubsetComplianceAudit.java && java G2C3_SubsetComplianceAudit`\n- **Thực hành mở rộng:**\n \
+      \ 1. Mở rộng mô hình có **nhóm lồng nhau (`Role -> ParentRole`)** bằng phép tìm kiếm BFS/DFS để lấy hết tập\
+      \ quyền kế thừa nhiều cấp trước khi kiểm tra `A \\ B = ∅`.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-004
+      - mathematical-foundations-overview-005
+      - mathematical-language-003
+      - proof-methods-002
+      - proof-methods-010
+      - sets-002
+      - sets-006
+      - models-and-practice-002
+- groupID: 3
+  groupName: Quan hệ, phân hoạch và thứ tự
+  cases:
+  - index: 0
+    situation: Hệ thống phê duyệt tài liệu lưu quan hệ nhân viên A có thể thay mặt B; đội sản phẩm mặc định quan
+      hệ đối xứng trong khi các ủy quyền chỉ có chiều từ người giao đến người nhận.
+    resolve: Mô hình hóa quan hệ ủy quyền như một quan hệ hai ngôi có hướng `ỦyQuyền(A, B)` (lưu cặp có thứ tự `(người_giao,
+      người_nhận)`) thay vì cặp không thứ tự, và kiểm tra chiều mũi tên rõ ràng ở mọi thao tác phê duyệt thay mặt.
+      Không mặc định thêm chiều ngược lại trừ khi cả hai bên đều đăng ký ủy quyền.
+    knowledge: 'Một quan hệ `R` có tính đối xứng (symmetric) khi `∀a,b: (a,b) ∈ R → (b,a) ∈ R`. Quan hệ ủy quyền
+      nghiệp vụ mang bản chất có hướng (thường phản đối xứng hoặc không đối xứng), nên coi nó là đối xứng sẽ cấp
+      nhầm quyền cho người giao thay mặt người nhận.'
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nQuan hệ hai ngôi `R` trên tập nhân viên có tính **đối xứng (symmetric)**\
+      \ chỉ khi `∀a, b: (a, b) ∈ R → (b, a) ∈ R`. Tuy nhiên, quan hệ ủy quyền `DelegatesTo(a, b)` (*nhân viên `a`\
+      \ giao cho `b` thay mặt phê duyệt*) mang bản chất **có hướng (không đối xứng)**.\n\n- **Nguyên nhân lỗi:**\
+      \ Hệ thống lưu ủy quyền dưới dạng tập cạnh vô hướng `{a, b}` (hoặc kiểm tra `hasPair(a, b) || hasPair(b, a)`).\
+      \ Hệ quả: khi Trưởng phòng `Alice` ủy quyền cho Trợ lý `Bob` đi công tác (`(Alice, Bob) ∈ R`), hệ thống tự\
+      \ động suy diễn ngược rằng `Alice` cũng có quyền giả danh/duyệt phần việc riêng của `Bob` — hoặc ngược lại\
+      \ khi Nhân viên mới `Intern` ủy quyền cho `Director` thì `Intern` có quyền duyệt thay `Director`!\n\n### 2.\
+      \ Chương trình Java kiểm chứng độc lập\n\n```java\nimport java.util.*;\n\npublic class G3C0_DirectedDelegationRelation\
+      \ {\n    record Delegation(String delegator, String delegatee) {}\n\n    static boolean buggySymmetricCanApprove(Set<Delegation>\
+      \ rules, String actor, String owner) {\n        // Lỗi: coi quan hệ có hướng là đối xứng!\n        return\
+      \ actor.equals(owner)\n                || rules.contains(new Delegation(owner, actor))\n                ||\
+      \ rules.contains(new Delegation(actor, owner));\n    }\n\n    static boolean directedCanApprove(Set<Delegation>\
+      \ rules, String actor, String owner) {\n        // Đúng: chỉ kiểm tra đúng chiều owner (người giao) -> actor\
+      \ (người nhận ủy quyền)\n        return actor.equals(owner) || rules.contains(new Delegation(owner, actor));\n\
+      \    }\n\n    static void verify(boolean cond, String msg) {\n        if (!cond) throw new AssertionError(msg);\n\
+      \    }\n\n    public static void main(String[] args) {\n        // Intern ủy quyền việc của mình cho Manager\
+      \ (chỉ một chiều Intern -> Manager)\n        Set<Delegation> rules = Set.of(new Delegation(\"Intern\", \"\
+      Manager\"));\n\n        // Kiểm tra chiều đúng: Manager được duyệt thay Intern\n        verify(directedCanApprove(rules,\
+      \ \"Manager\", \"Intern\"), \"Manager phải duyệt được thay Intern\");\n\n        // Phản ví dụ chiều ngược:\
+      \ Intern KHÔNG được duyệt thay Manager!\n        verify(buggySymmetricCanApprove(rules, \"Intern\", \"Manager\"\
+      ),\n                \"Hàm đối xứng cấp nhầm quyền cho Intern duyệt thay Manager!\");\n        verify(!directedCanApprove(rules,\
+      \ \"Intern\", \"Manager\"),\n                \"Hàm có hướng phải chặn Intern duyệt thay Manager\");\n    \
+      \    System.out.println(\"G3C0_DirectedDelegationRelation: All checks passed.\");\n    }\n}\n```\n\n### 3.\
+      \ Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và chạy:** `javac G3C0_DirectedDelegationRelation.java\
+      \ && java G3C0_DirectedDelegationRelation`\n- **Thực hành mở rộng:**\n  1. Thêm kiểm tra tính **bắc cầu có\
+      \ điều kiện**: nếu `A` ủy quyền cho `B` và `B` ủy quyền cho `C`, liệu `C` có được duyệt thay `A` hay không?\
+      \ Hãy cài đặt flag `allowTransitive` và kiểm tra rủi ro chu trình `(A -> B -> A)`.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-003
+      - mathematical-foundations-overview-005
+      - predicate-logic-001
+      - relations-001
+      - relations-005
+      - relations-009
+      - graph-theory-001
+      - graph-theory-002
+      - graph-theory-014
+      - models-and-practice-002
+  - index: 1
+    situation: Một hệ thống phân cấp quyền ghi nhận quan hệ cấp trên của nhiều nhân viên; khi xây cây tổ chức, dữ
+      liệu có chu trình khiến một nhân viên trở thành cấp trên gián tiếp của chính mình.
+    resolve: 'Áp dụng ràng buộc không chu trình (DAG / thứ tự bộ phận chặt) cho quan hệ cấp trên: chặn tự liên kết
+      `(x, x)` (phi phản xạ) và chạy kiểm tra khả năng đi tới (reachability check) trước khi thêm cạnh `A -> B`
+      để bảo đảm `A` chưa là cấp dưới gián tiếp của `B`. Áp dụng khi lưu và cập nhật dữ liệu cây tổ chức hoặc phân
+      cấp quyền.'
+    knowledge: Cây phân cấp hợp lệ đòi hỏi bao đóng bắc cầu của quan hệ cấp trên phải phi phản xạ và phản đối xứng
+      (tạo thứ tự bộ phận chặt - strict partial order). Khi xuất hiện chu trình, tính phản đối xứng bị phá vỡ (`A`
+      vừa là cấp trên vừa là cấp dưới của `B`), dẫn đến vòng lặp vô hạn khi duyệt cây.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nCây phân cấp tổ chức hợp lệ yêu cầu quan hệ *\"là cấp trên trực\
+      \ tiếp\"* có bao đóng bắc cầu là một **thứ tự bộ phận chặt (strict partial order)**: phải **phi phản xạ**\
+      \ (`(x, x) ∉ R⁺`) và **phản đối xứng** (không tồn tại chu trình).\n\n- **Nguyên nhân lỗi:** Khi thêm cạnh\
+      \ `manager -> subordinate`, hệ thống không kiểm tra xem `manager` đã nằm trong cây con dưới quyền `subordinate`\
+      \ hay chưa.\n- **Phản ví dụ:** Đã có `A -> B` và `B -> C`. Nếu cho phép thêm `C -> A`, xuất hiện chu trình\
+      \ `A -> B -> C -> A`: khi tính tập cấp dưới gián tiếp bằng đệ quy/BFS không có visited hoặc tìm cấp cao nhất,\
+      \ chương trình rơi vào **`StackOverflowError` / vòng lặp vô hạn** và phá vỡ tính phân cấp quyền.\n\n### 2.\
+      \ Chương trình Java kiểm chứng độc lập\n\n```java\nimport java.util.*;\n\npublic class G3C1_HierarchyCyclePrevention\
+      \ {\n    static boolean isReachable(Map<String, List<String>> graph, String start, String target) {\n    \
+      \    Set<String> visited = new HashSet<>();\n        Deque<String> stack = new ArrayDeque<>();\n        stack.push(start);\n\
+      \        while (!stack.isEmpty()) {\n            String cur = stack.pop();\n            if (cur.equals(target))\
+      \ return true;\n            if (visited.add(cur)) {\n                for (String next : graph.getOrDefault(cur,\
+      \ List.of())) {\n                    stack.push(next);\n                }\n            }\n        }\n    \
+      \    return false;\n    }\n\n    static boolean addManagerEdge(Map<String, List<String>> graph, String manager,\
+      \ String subordinate) {\n        // 1. Chặn tự liên kết (phi phản xạ: manager == subordinate)\n        if\
+      \ (manager.equals(subordinate)) return false;\n        // 2. Chặn chu trình: nếu từ subordinate đi tới được\
+      \ manager, thêm manager->subordinate sẽ tạo vòng!\n        if (isReachable(graph, subordinate, manager)) return\
+      \ false;\n        graph.computeIfAbsent(manager, k -> new ArrayList<>()).add(subordinate);\n        return\
+      \ true;\n    }\n\n    static void verify(boolean cond, String msg) {\n        if (!cond) throw new AssertionError(msg);\n\
+      \    }\n\n    public static void main(String[] args) {\n        Map<String, List<String>> org = new HashMap<>();\n\
+      \        verify(addManagerEdge(org, \"Alice\", \"Bob\"), \"Thêm Alice -> Bob hợp lệ\");\n        verify(addManagerEdge(org,\
+      \ \"Bob\", \"Charlie\"), \"Thêm Bob -> Charlie hợp lệ\");\n\n        // Phản ví dụ 1: tự làm cấp trên của\
+      \ chính mình (vi phạm irreflexive)\n        verify(!addManagerEdge(org, \"Alice\", \"Alice\"), \"Phải chặn\
+      \ self-loop Alice -> Alice\");\n\n        // Phản ví dụ 2: tạo chu trình gián tiếp Charlie -> Alice (vi phạm\
+      \ antisymmetric/DAG)\n        verify(!addManagerEdge(org, \"Charlie\", \"Alice\"), \"Phải chặn cạnh tạo chu\
+      \ trình Charlie -> Alice\");\n\n        // Cạnh hợp lệ song song (không tạo chu trình)\n        verify(addManagerEdge(org,\
+      \ \"Alice\", \"Dave\"), \"Thêm Alice -> Dave hợp lệ\");\n        System.out.println(\"G3C1_HierarchyCyclePrevention:\
+      \ All checks passed.\");\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và\
+      \ chạy:** `javac G3C1_HierarchyCyclePrevention.java && java G3C1_HierarchyCyclePrevention`\n- **Thực hành\
+      \ mở rộng:**\n  1. Thử thêm trường hợp một nhân viên có 2 quản lý trực tiếp (DAG, không phải cây đơn thuần):\
+      \ kiểm chứng `addManagerEdge(org, \"Dave\", \"Charlie\")` vẫn hợp lệ (không chu trình) và tìm kiếm tập cấp\
+      \ dưới không lặp vô hạn.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-003
+      - mathematical-foundations-overview-005
+      - relations-009
+      - relations-010
+      - relations-005
+      - relations-012
+      - orders-and-lattices-002
+      - orders-and-lattices-011
+      - graph-theory-014
+      - graph-theory-007
+      - trees-004
+      - trees-011
+      - paths-and-networks-005
+      - models-and-practice-002
+  - index: 2
+    situation: Trên nền tảng thương mại, hệ thống gom các sản phẩm vào cùng nhóm khi có chung mã biến thể; quan
+      hệ dùng để gom nhóm không có tính bắc cầu và dẫn đến phân hoạch danh mục không ổn định.
+    resolve: 'Chuẩn hóa tiêu chí gom nhóm thành một quan hệ tương đương thực sự (phản xạ, đối xứng và bắc cầu):
+      chọn một mã nhóm đại diện duy nhất (canonical group ID) cho mỗi sản phẩm thay vì gom theo điều kiện ''có chung
+      ít nhất một biến thể'', hoặc lấy bao đóng bắc cầu (các thành phần liên thông của đồ thị chung biến thể) nếu
+      muốn hợp nhất thành cụm tách biệt. Áp dụng khi phân hoạch danh mục không được chồng lấn.'
+    knowledge: Chỉ quan hệ tương đương (equivalence relation — thỏa đồng thời phản xạ, đối xứng, bắc cầu) mới tạo
+      ra một phân hoạch (partition) ổn định gồm các lớp tương đương rời nhau. Nếu thiếu tính bắc cầu (`A ~ B` và
+      `B ~ C` nhưng `A ≁ C`), việc gom nhóm phụ thuộc vào thứ tự duyệt dữ liệu và tạo các nhóm chồng lấn mâu thuẫn.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nChỉ một **quan hệ tương đương** (thỏa đủ 3 tính chất: **phản xạ,\
+      \ đối xứng, bắc cầu**) mới tạo thành một **phân hoạch (partition)** gồm các cụm rời nhau và độc lập với thứ\
+      \ tự duyệt dữ liệu.\n\n- **Nguyên nhân lỗi:** Quan hệ `ShareAnyVariant(p1, p2)` (*có chung ít nhất một mã\
+      \ biến thể*) thỏa phản xạ và đối xứng, nhưng **không thỏa tính bắc cầu**: `P1 = {V1}`, `P2 = {V1, V2}`, `P3\
+      \ = {V2}`. Ta có `P1 ~ P2` và `P2 ~ P3`, nhưng `P1 ≁ P3`!\n- **Hệ quả:** Nếu thuật toán gom nhóm lấy từng\
+      \ sản phẩm làm hạt nhân rồi nhặt hàng xóm trực tiếp chưa phân nhóm: duyệt theo thứ tự `[P1, P2, P3]` tạo cụm\
+      \ `{P1, P2}` và `{P3}`; nhưng duyệt theo thứ tự `[P2, P1, P3]` lại gộp thành một cụm `{P1, P2, P3}` — phân\
+      \ hoạch phụ thuộc ngẫu nhiên vào thứ tự input!\n- **Giải pháp:** Lấy **bao đóng bắc cầu (Transitive Closure)**\
+      \ bằng các thành phần liên thông (BFS/Union-Find), biến quan hệ thành quan hệ tương đương thật sự.\n\n###\
+      \ 2. Chương trình Java kiểm chứng độc lập\n\n```java\nimport java.util.*;\n\npublic class G3C2_EquivalencePartitioning\
+      \ {\n    record Product(String id, Set<String> variants) {}\n\n    static boolean sharesVariant(Product a,\
+      \ Product b) {\n        return a.variants().stream().anyMatch(v -> b.variants().contains(v));\n    }\n\n \
+      \   // Lỗi: gom tham lam theo hàng xóm trực tiếp -> phụ thuộc thứ tự input vì thiếu bắc cầu!\n    static List<Set<String>>\
+      \ greedyNonTransitiveGroup(List<Product> products) {\n        List<Set<String>> groups = new ArrayList<>();\n\
+      \        Set<String> assigned = new HashSet<>();\n        for (Product p : products) {\n            if (assigned.contains(p.id()))\
+      \ continue;\n            Set<String> g = new LinkedHashSet<>();\n            for (Product q : products) {\n\
+      \                if (!assigned.contains(q.id()) && sharesVariant(p, q)) {\n                    g.add(q.id());\n\
+      \                    assigned.add(q.id());\n                }\n            }\n            groups.add(g);\n\
+      \        }\n        return groups;\n    }\n\n    // Đúng: lấy bao đóng bắc cầu (thành phần liên thông) ->\
+      \ phân hoạch duy nhất độc lập thứ tự!\n    static Set<Set<String>> equivalencePartition(List<Product> products)\
+      \ {\n        Set<String> visited = new HashSet<>();\n        Set<Set<String>> partition = new HashSet<>();\n\
+      \        for (Product start : products) {\n            if (visited.contains(start.id())) continue;\n     \
+      \       Set<String> comp = new HashSet<>();\n            Deque<Product> q = new ArrayDeque<>();\n        \
+      \    q.add(start);\n            visited.add(start.id());\n            while (!q.isEmpty()) {\n           \
+      \     Product cur = q.poll();\n                comp.add(cur.id());\n                for (Product other : products)\
+      \ {\n                    if (!visited.contains(other.id()) && sharesVariant(cur, other)) {\n             \
+      \           visited.add(other.id());\n                        q.add(other);\n                    }\n     \
+      \           }\n            }\n            partition.add(comp);\n        }\n        return partition;\n   \
+      \ }\n\n    static void verify(boolean cond, String msg) {\n        if (!cond) throw new AssertionError(msg);\n\
+      \    }\n\n    public static void main(String[] args) {\n        Product p1 = new Product(\"P1\", Set.of(\"\
+      V1\"));\n        Product p2 = new Product(\"P2\", Set.of(\"V1\", \"V2\"));\n        Product p3 = new Product(\"\
+      P3\", Set.of(\"V2\"));\n\n        // Phản ví dụ: đảo thứ tự danh sách đầu vào làm thuật toán không bắc cầu\
+      \ ra 2 phân hoạch khác nhau!\n        var gOrder1 = greedyNonTransitiveGroup(List.of(p1, p2, p3));\n     \
+      \   var gOrder2 = greedyNonTransitiveGroup(List.of(p2, p1, p3));\n        verify(gOrder1.size() == 2 && gOrder2.size()\
+      \ == 1,\n                \"Thiếu bắc cầu khiến số cụm thay đổi theo thứ tự duyệt!\");\n\n        // Bao đóng\
+      \ bắc cầu luôn cho đúng 1 lớp tương đương {P1, P2, P3} bất kể thứ tự\n        var eq1 = equivalencePartition(List.of(p1,\
+      \ p2, p3));\n        var eq2 = equivalencePartition(List.of(p3, p1, p2));\n        verify(eq1.equals(eq2)\
+      \ && eq1.equals(Set.of(Set.of(\"P1\", \"P2\", \"P3\"))),\n                \"Bao đóng bắc cầu phải tạo phân\
+      \ hoạch ổn định duy nhất\");\n        System.out.println(\"G3C2_EquivalencePartitioning: All checks passed.\"\
+      );\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và chạy:** `javac G3C2_EquivalencePartitioning.java\
+      \ && java G3C2_EquivalencePartitioning`\n- **Thực hành mở rộng:**\n  1. Thêm một sản phẩm `P4 = {\"V3\"}`\
+      \ và kiểm chứng mọi lớp tương đương đều rời nhau (`C_i ∩ C_j = ∅`) và hợp lại phủ kín toàn tập sản phẩm.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-003
+      - mathematical-foundations-overview-005
+      - mathematical-language-003
+      - sets-010
+      - relations-007
+      - relations-008
+      - relations-006
+      - relations-009
+      - advanced-combinatorics-007
+      - graph-theory-008
+      - graph-theory-011
+      - models-and-practice-002
+  - index: 3
+    situation: Nhóm phát triển bộ xếp hạng kết quả tìm kiếm kỳ vọng có thứ tự toàn phần nhưng nhiều kết quả được
+      xem là không so sánh được khi cùng điểm và khác vùng địa lý.
+    resolve: 'Xác định rõ đặc tả mong muốn: nếu bắt buộc xếp hạng tuyến tính duy nhất (total order), bổ sung tiêu
+      chí phá hòa tất định (tie-breaker theo thứ tự từ điển, ví dụ `(điểm giảm dần, khoảng_cách tăng dần, mã_vùng,
+      id)`); nếu thực sự tồn tại những cặp không so sánh được giữa hai vùng khác nhau, mô hình hóa đúng là thứ tự
+      bộ phận (partial order) và hiển thị theo nhóm hoặc tách bảng xếp hạng theo vùng.'
+    knowledge: 'Thứ tự toàn phần (total order) đòi hỏi thêm tính liên thông (totality): mọi cặp phần tử `a, b` đều
+      phải so sánh được (`a ≤ b` hoặc `b ≤ a`). Khi thiếu tính liên thông vì hai kết quả không xác định được trước
+      sau, quan hệ chỉ là thứ tự bộ phận (poset), không bảo đảm một danh sách sắp xếp duy nhất.'
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nMột **thứ tự toàn phần (total order)** đòi hỏi tính phản xạ, phản\
+      \ đối xứng, bắc cầu và thêm **tính liên thông (totality)**: mọi cặp phần tử `a, b` đều so sánh được (`a ≤\
+      \ b` hoặc `b ≤ a`). Nếu hai kết quả có cùng điểm nhưng khác vùng địa lý bị xem là *không so sánh được*, quan\
+      \ hệ xếp hạng chỉ là **thứ tự bộ phận (partial order)**.\n\n- **Hậu quả khi dùng thuật toán sắp xếp chuẩn\
+      \ (`Comparator`) cho thứ tự không liên thông:** Nếu `Comparator` trả về `0` khi không so sánh được giữa `X`\
+      \ và `Y`, khi `X` và `Y` cùng điểm `8.0` nhưng `X(VN)` và `Y(US)` có `compare(X, Y) == 0`, lại thêm phần tử\
+      \ `Z(VN)` điểm `8.0` nhưng khác khoảng cách: `X` đứng trước `Z`, nhưng vì `compare(X, Y) == 0` và `compare(Y,\
+      \ Z) == 0` làm **vi phạm tính bắc cầu của dấu bằng**, vi phạm hợp đồng `Comparator` (có thể gây lỗi `TimSort`\
+      \ hoặc kết quả phụ thuộc thứ tự input)!\n- **Giải pháp:** Bổ sung **tie-breaker từ điển tất định** `(score\
+      \ DESC, distance ASC, region ASC, id ASC)` để tạo **thứ tự toàn phần nghiêm ngặt (strict total order)**.\n\
+      \n### 2. Chương trình Java kiểm chứng độc lập\n\n```java\nimport java.util.*;\n\npublic class G3C3_TotalOrderTieBreaker\
+      \ {\n    record Item(String id, int score, int distanceKm, String region) {}\n\n    // Lỗi: trả về 0 khi khác\
+      \ region -> vi phạm tính bắc cầu của phép bằng trên Comparator!\n    static final Comparator<Item> INCOMPLETE_PARTIAL\
+      \ = (a, b) -> {\n        int c = Integer.compare(b.score(), a.score());\n        if (c != 0) return c;\n \
+      \       if (!a.region().equals(b.region())) return 0; // Khác vùng -> báo \"bằng nhau\" giả tạo!\n       \
+      \ return Integer.compare(a.distanceKm(), b.distanceKm());\n    };\n\n    // Đúng: Total Order với tie-breaker\
+      \ từ điển đầy đủ đến tận khóa duy nhất id\n    static final Comparator<Item> TOTAL_ORDER = Comparator\n  \
+      \          .comparingInt(Item::score).reversed()\n            .thenComparingInt(Item::distanceKm)\n      \
+      \      .thenComparing(Item::region)\n            .thenComparing(Item::id);\n\n    static void verify(boolean\
+      \ cond, String msg) {\n        if (!cond) throw new AssertionError(msg);\n    }\n\n    public static void\
+      \ main(String[] args) {\n        Item x = new Item(\"X\", 90, 5, \"VN\");\n        Item y = new Item(\"Y\"\
+      , 90, 10, \"US\");\n        Item z = new Item(\"Z\", 90, 20, \"VN\");\n\n        // Phản ví dụ vi phạm bắc\
+      \ cầu của quan hệ tương đương trên Comparator lỗi:\n        // X ~ Y (0), Y ~ Z (0), nhưng X < Z (< 0)!\n\
+      \        verify(INCOMPLETE_PARTIAL.compare(x, y) == 0 && INCOMPLETE_PARTIAL.compare(y, z) == 0\n         \
+      \       && INCOMPLETE_PARTIAL.compare(x, z) < 0,\n                \"Comparator thiếu liên thông phá vỡ tính\
+      \ bắc cầu\");\n\n        // Total Order cho kết quả xếp hạng duy nhất bất kể hoán vị đầu vào\n        List<Item>\
+      \ list1 = new ArrayList<>(List.of(z, y, x));\n        List<Item> list2 = new ArrayList<>(List.of(y, x, z));\n\
+      \        list1.sort(TOTAL_ORDER);\n        list2.sort(TOTAL_ORDER);\n        verify(list1.equals(list2), \"\
+      Total order phải cho danh sách sắp xếp duy nhất\");\n        verify(list1.stream().map(Item::id).toList().equals(List.of(\"\
+      X\", \"Y\", \"Z\")),\n                \"Thứ tự đúng theo distance rồi region rồi id\");\n        System.out.println(\"\
+      G3C3_TotalOrderTieBreaker: All checks passed.\");\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở\
+      \ rộng\n\n- **Biên dịch và chạy:** `javac G3C3_TotalOrderTieBreaker.java && java G3C3_TotalOrderTieBreaker`\n\
+      - **Thực hành mở rộng:**\n  1. Cài đặt chế độ hiển thị thứ hai theo đúng **Partial Order**: tách nhóm theo\
+      \ `region` (mỗi region là một bảng total order độc lập) thay vì ép trộn vào một danh sách.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-003
+      - relations-005
+      - relations-006
+      - functions-009
+      - orders-and-lattices-001
+      - orders-and-lattices-002
+      - models-and-practice-002
+- groupID: 4
+  groupName: Hàm, ánh xạ và nguyên lý ánh xạ
+  cases:
+  - index: 0
+    situation: Trong hệ thống ánh xạ mã khách hàng sang số hồ sơ, một mã có thể gắn với nhiều hồ sơ khác nhau theo
+      thời gian; đội phát hiện biểu diễn hiện tại không đáp ứng định nghĩa hàm.
+    resolve: Để biểu diễn đúng dạng hàm từ đầu vào tới một giá trị duy nhất, bổ sung thêm chiều thời gian/phiên
+      bản vào miền xác định `f(mã_KH, thời_điểm) -> hồ_sơ` (hoặc tách thành hàm trả về tập hợp các hồ sơ `f(mã_KH)
+      -> Set<HồSơ>`, hoặc chỉ giữ ánh xạ tới hồ sơ đang hiệu lực `hồ_sơ_hiện_hành`). Áp dụng khi thiết kế khóa tra
+      cứu và mô hình dữ liệu lịch sử.
+    knowledge: 'Theo định nghĩa toán học, một ánh xạ là hàm `f: X → Y` khi mỗi phần tử thuộc miền xác định `X` liên
+      kết với đúng một phần tử duy nhất thuộc miền đích `Y`. Quan hệ một-nhiều (một mã khách hàng trỏ tới nhiều
+      hồ sơ) vi phạm tính duy nhất đầu ra nên không phải là hàm trên `X`.'
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nTheo định nghĩa toán học, ánh xạ `f: X → Y` là một **hàm (function)**\
+      \ khi và chỉ khi **mỗi đầu vào `x ∈ X` gắn với đúng một đầu ra duy nhất `y ∈ Y`**.\n\n- **Nguyên nhân lỗi:**\
+      \ Khách hàng `CUST-01` qua nhiều năm đổi số hồ sơ từ `HS-100` (2023) sang `HS-205` (2025). Nếu dùng ánh xạ\
+      \ `f(customerId) -> profileId` bằng `Map.put(custId, profileId)`, bản ghi mới âm thầm ghi đè mất hồ sơ cũ\
+      \ (mất lịch sử) hoặc tra cứu trả kết quả mơ hồ, vi phạm định nghĩa hàm trên miền `CustomerId`.\n- **Giải pháp:**\
+      \ Mở rộng miền xác định thành cặp `(customerId, asOfTime)` để giữ tính đơn trị lịch sử (`f: CustomerId × Timestamp\
+      \ → ProfileId`), hoặc ánh xạ vào miền đích là tập hợp `f: CustomerId → Set<ProfileId>`.\n\n### 2. Chương trình\
+      \ Java kiểm chứng độc lập\n\n```java\nimport java.time.Instant;\nimport java.util.*;\n\npublic class G4C0_FunctionUniquenessMapping\
+      \ {\n    record DomainKey(String customerId, Instant effectiveAt) {}\n\n    static void verify(boolean cond,\
+      \ String msg) {\n        if (!cond) throw new AssertionError(msg);\n    }\n\n    public static void main(String[]\
+      \ args) {\n        Instant t1 = Instant.parse(\"2023-01-01T00:00:00Z\");\n        Instant t2 = Instant.parse(\"\
+      2025-01-01T00:00:00Z\");\n\n        // Lỗi: ánh xạ 1-nhiều trên customerId làm ghi đè mất hồ sơ cũ!\n    \
+      \    Map<String, String> buggyMap = new HashMap<>();\n        buggyMap.put(\"CUST-01\", \"HS-100\");\n   \
+      \     buggyMap.put(\"CUST-01\", \"HS-205\"); // Ghi đè mất HS-100!\n        verify(!\"HS-100\".equals(buggyMap.get(\"\
+      CUST-01\")), \"Dữ liệu lịch sử HS-100 bị ghi đè mất\");\n\n        // Đúng 1: Mở rộng miền xác định f(customerId,\
+      \ effectiveAt) -> profileId\n        Map<DomainKey, String> timeIndexedFunction = new HashMap<>();\n     \
+      \   timeIndexedFunction.put(new DomainKey(\"CUST-01\", t1), \"HS-100\");\n        timeIndexedFunction.put(new\
+      \ DomainKey(\"CUST-01\", t2), \"HS-205\");\n        verify(\"HS-100\".equals(timeIndexedFunction.get(new DomainKey(\"\
+      CUST-01\", t1))), \"Tra cứu tại t1 chính xác\");\n        verify(\"HS-205\".equals(timeIndexedFunction.get(new\
+      \ DomainKey(\"CUST-01\", t2))), \"Tra cứu tại t2 chính xác\");\n\n        // Đúng 2: Hoặc đổi miền đích thành\
+      \ Set<String> (tập hợp hồ sơ)\n        Map<String, Set<String>> setValuedFn = new HashMap<>();\n        setValuedFn.computeIfAbsent(\"\
+      CUST-01\", k -> new LinkedHashSet<>()).add(\"HS-100\");\n        setValuedFn.computeIfAbsent(\"CUST-01\",\
+      \ k -> new LinkedHashSet<>()).add(\"HS-205\");\n        verify(setValuedFn.get(\"CUST-01\").equals(Set.of(\"\
+      HS-100\", \"HS-205\")),\n                \"Hàm trả về tập hợp giữ nguyên mọi hồ sơ\");\n        System.out.println(\"\
+      G4C0_FunctionUniquenessMapping: All checks passed.\");\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành\
+      \ mở rộng\n\n- **Biên dịch và chạy:** `javac G4C0_FunctionUniquenessMapping.java && java G4C0_FunctionUniquenessMapping`\n\
+      - **Thực hành mở rộng:**\n  1. Dùng `TreeMap<Instant, String>` cho mỗi `customerId` để cài đặt hàm tra cứu\
+      \ `floorEntry(queryTime)` — xác định hồ sơ đang hiệu lực tại bất kỳ thời điểm `t` nào, bảo đảm luôn trả về\
+      \ tối đa 1 giá trị.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-003
+      - mathematical-foundations-overview-007
+      - relations-001
+      - functions-001
+      - functions-003
+      - single-variable-calculus-001
+      - models-and-practice-002
+  - index: 1
+    situation: Dịch vụ chuyển đổi mã định danh giữa hai hệ thống phải hỗ trợ tra cứu ngược; dữ liệu có hai mã nguồn
+      cùng trỏ đến một mã đích, gây mơ hồ khi xem phép ánh xạ có khả nghịch không.
+    resolve: 'Kiểm tra tính đơn ánh (injective) và toàn ánh (surjective): vì hai mã nguồn cùng trỏ tới một mã đích
+      (không đơn ánh), phép ánh xạ không có hàm ngược đơn trị; cần hoặc chuẩn hóa lại dữ liệu nguồn thành 1-1 trước
+      khi chuyển đổi, hoặc thiết kế bảng tra cứu ngược trả về tập hợp mã nguồn `g: Y → Set<X>` kèm quy tắc chọn
+      mã chính (canonical source ID). Áp dụng cho hệ thống tích hợp định danh.'
+    knowledge: 'Một hàm `f: X → Y` chỉ khả nghịch (invertible, tồn tại hàm ngược `f⁻¹`) khi nó là song ánh (bijective
+      — vừa đơn ánh vừa toàn ánh). Nếu hai đầu vào khác nhau `x₁ ≠ x₂` cho cùng đầu ra `f(x₁) = f(x₂)`, ánh xạ ngược
+      tại điểm đó không xác định duy nhất.'
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nMột hàm `f: X → Y` chỉ có **hàm ngược đơn trị `f⁻¹: Y → X`** khi\
+      \ `f` là **song ánh (bijective)** — tức vừa **đơn ánh (injective)** (`x₁ ≠ x₂ → f(x₁) ≠ f(x₂)`) vừa **toàn\
+      \ ánh (surjective)**.\n\n- **Phản ví dụ mất tính đơn ánh:** Hai mã nguồn `SRC-101` và `SRC-102` cùng ánh xạ\
+      \ về một mã đích `DST-9`. Nếu dựng bảng tra cứu ngược kiểu `Map<String, String>` (`reverse.put(\"DST-9\",\
+      \ \"SRC-101\"); reverse.put(\"DST-9\", \"SRC-102\")`), khi tra ngược `DST-9` hệ thống mất hoàn toàn `SRC-101`\
+      \ và trả nhầm về `SRC-102`.\n- **Giải pháp:** Kiểm tra tính đơn ánh trước khi cho phép đảo ngược `1-1`; nếu\
+      \ thực tế nhiều-1, phải định nghĩa bảng tra cứu ngược trả về tập hợp `g: Y → Set<X>` (kèm quy tắc chọn mã\
+      \ chính canonical nếu cần).\n\n### 2. Chương trình Java kiểm chứng độc lập\n\n```java\nimport java.util.*;\n\
+      \npublic class G4C1_InvertibilityInjectiveCheck {\n    static boolean isInjective(Map<String, String> mapping)\
+      \ {\n        Set<String> seenTargets = new HashSet<>();\n        for (String target : mapping.values()) {\n\
+      \            if (!seenTargets.add(target)) return false; // Hai khóa nguồn cùng trỏ tới 1 đích\n        }\n\
+      \        return true;\n    }\n\n    static Map<String, Set<String>> buildSafeReverseIndex(Map<String, String>\
+      \ mapping) {\n        Map<String, Set<String>> reverse = new HashMap<>();\n        mapping.forEach((src, dst)\
+      \ -> reverse.computeIfAbsent(dst, k -> new LinkedHashSet<>()).add(src));\n        return reverse;\n    }\n\
+      \n    static void verify(boolean cond, String msg) {\n        if (!cond) throw new AssertionError(msg);\n\
+      \    }\n\n    public static void main(String[] args) {\n        Map<String, String> nonInjective = Map.of(\n\
+      \                \"SRC-101\", \"DST-9\",\n                \"SRC-102\", \"DST-9\", // Đụng độ tại DST-9!\n\
+      \                \"SRC-103\", \"DST-10\"\n        );\n\n        verify(!isInjective(nonInjective), \"Phải\
+      \ phát hiện ánh xạ KHÔNG đơn ánh -> không khả nghịch 1-1\");\n\n        // Đảo ngược thô bằng Map<String,String>\
+      \ làm mất một mã nguồn; đảo ngược an toàn giữ đủ tập hợp\n        Map<String, Set<String>> safeReverse = buildSafeReverseIndex(nonInjective);\n\
+      \        verify(safeReverse.get(\"DST-9\").equals(Set.of(\"SRC-101\", \"SRC-102\")),\n                \"Tra\
+      \ cứu ngược an toàn phải trả về cả hai mã nguồn tại DST-9\");\n\n        // Trường hợp đơn ánh 1-1 -> tồn\
+      \ tại nghịch đảo chính xác trên tập ảnh\n        Map<String, String> injective = Map.of(\"SRC-1\", \"DST-1\"\
+      , \"SRC-2\", \"DST-2\");\n        verify(isInjective(injective), \"Ánh xạ 1-1 là đơn ánh và khả nghịch trên\
+      \ ảnh của nó\");\n        System.out.println(\"G4C1_InvertibilityInjectiveCheck: All checks passed.\");\n\
+      \    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và chạy:** `javac G4C1_InvertibilityInjectiveCheck.java\
+      \ && java G4C1_InvertibilityInjectiveCheck`\n- **Thực hành mở rộng:**\n  1. Bổ sung thêm tham số `Set<String>\
+      \ targetDomain` để kiểm tra luôn điều kiện **toàn ánh (surjective)**: `mapping.values().containsAll(targetDomain)`\
+      \ — từ đó xác nhận **song ánh (bijective)** đầy đủ.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-003
+      - relations-004
+      - functions-004
+      - functions-006
+      - cardinality-and-infinity-002
+      - cardinality-and-infinity-010
+      - single-variable-calculus-001
+      - models-and-practice-002
+  - index: 2
+    situation: Ứng dụng cấp mã ghế cho 150 người tham dự chỉ có 120 ghế phân biệt; ban tổ chức vẫn yêu cầu mỗi người
+      một ghế riêng và đội phần mềm phải đánh giá tính khả thi của ràng buộc.
+    resolve: 'Báo cáo ngay cho ban tổ chức về tính bất khả thi toán học của ràng buộc (150 người > 120 ghế thì không
+      tồn tại đơn ánh); đề xuất điều chỉnh một trong hai phía: tăng số ghế phân biệt lên tối thiểu 150, giới hạn
+      số người tham dự tối đa 120, hoặc chia làm nhiều ca/lượt để ghép cặp `(người, ghế, ca)`. Áp dụng khi thẩm
+      định tính khả thi của ràng buộc phân bổ tài nguyên.'
+    knowledge: Theo nguyên lý chuồng bồ câu (Pigeonhole Principle), nếu ánh xạ `n` phần tử vào `m` vị trí với `n
+      > m` (150 > 120), chắc chắn tồn tại ít nhất một vị trí chứa từ 2 phần tử trở lên (`⌈150/120⌉ = 2`), tức không
+      thể tồn tại ánh xạ đơn ánh.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nTheo **Nguyên lý chuồng bồ câu (Pigeonhole Principle)**: nếu phân\
+      \ bổ `n = 150` người tham dự (bồ câu) vào `m = 120` ghế phân biệt (chuồng), với `n > m`, **chắc chắn tồn tại\
+      \ ít nhất một ghế phải gán cho tối thiểu `⌈150 / 120⌉ = 2` người**.\n\n- **Nguyên nhân lỗi thiết kế:** Yêu\
+      \ cầu *\"mỗi người một ghế riêng\"* tương đương đòi hỏi tồn tại một **đơn ánh** `seat: Attendees → Seats`.\
+      \ Khi `|Attendees| > |Seats|`, yêu cầu đó **bất khả thi về mặt toán học** — mọi thuật toán cấp ghế (dù viết\
+      \ khéo đến đâu) chắc chắn hoặc ném lỗi tràn chỗ từ người thứ 121, hoặc ghi đè làm 2 người trùng ghế!\n- **Giải\
+      \ pháp:** Phủ định tính khả thi ngay tại bước thẩm định đầu vào (`attendees <= seats`), hoặc mở rộng không\
+      \ gian đích thành cặp `(seat, shift)` gồm `k` ca (`k * 120 >= 150`, tức tối thiểu `k = 2` ca).\n\n### 2. Chương\
+      \ trình Java kiểm chứng độc lập\n\n```java\nimport java.util.*;\n\npublic class G4C2_PigeonholeSeatAllocation\
+      \ {\n    static boolean isSingleShiftAllocationFeasible(int attendees, int seats) {\n        // Nguyên lý\
+      \ chuồng bồ câu: tồn tại đơn ánh khi và chỉ khi attendees <= seats\n        return attendees <= seats;\n \
+      \   }\n\n    static int minimumPeopleInMostCrowdedSeat(int attendees, int seats) {\n        // Nguyên lý chuồng\
+      \ bồ câu tổng quát: ceil(n / m)\n        return (attendees + seats - 1) / seats;\n    }\n\n    static Map<String,\
+      \ String> allocateAcrossShifts(int attendees, int seatsPerShift) {\n        int neededShifts = (attendees\
+      \ + seatsPerShift - 1) / seatsPerShift;\n        Map<String, String> assignment = new LinkedHashMap<>();\n\
+      \        for (int i = 0; i < attendees; i++) {\n            int shift = (i / seatsPerShift) + 1;\n       \
+      \     int seat = (i % seatsPerShift) + 1;\n            assignment.put(\"Attendee-\" + (i + 1), \"Shift-\"\
+      \ + shift + \"-Seat-\" + seat);\n        }\n        if (assignment.size() != attendees || new HashSet<>(assignment.values()).size()\
+      \ != attendees) {\n            throw new AssertionError(\"Phân bổ nhiều ca phải là đơn ánh!\");\n        }\n\
+      \        if (neededShifts * seatsPerShift < attendees) throw new AssertionError(\"Thiếu sức chứa\");\n   \
+      \     return assignment;\n    }\n\n    static void verify(boolean cond, String msg) {\n        if (!cond)\
+      \ throw new AssertionError(msg);\n    }\n\n    public static void main(String[] args) {\n        int attendees\
+      \ = 150, seats = 120;\n        verify(!isSingleShiftAllocationFeasible(attendees, seats),\n              \
+      \  \"150 người vào 120 ghế 1 ca là bất khả thi (không tồn tại đơn ánh)\");\n        verify(minimumPeopleInMostCrowdedSeat(attendees,\
+      \ seats) == 2,\n                \"Phải có ít nhất một ghế chứa >= 2 người nếu ép nhồi 1 ca\");\n\n       \
+      \ // Giải pháp khả thi: chia ca (Shift-1 và Shift-2 tạo 240 slot >= 150)\n        Map<String, String> valid\
+      \ = allocateAcrossShifts(attendees, seats);\n        verify(valid.size() == 150, \"Mọi người tham dự đều có\
+      \ slot (ghế, ca) duy nhất\");\n        System.out.println(\"G4C2_PigeonholeSeatAllocation: All checks passed.\"\
+      );\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và chạy:** `javac G4C2_PigeonholeSeatAllocation.java\
+      \ && java G4C2_PigeonholeSeatAllocation`\n- **Thực hành mở rộng:**\n  1. Thử với `241` người và `120` ghế:\
+      \ kiểm chứng `minimumPeopleInMostCrowdedSeat(241, 120) == 3` và số ca tối thiểu cần mở là `3`.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-005
+      - proof-methods-008
+      - functions-004
+      - functions-010
+      - cardinality-and-infinity-001
+      - cardinality-and-infinity-008
+      - counting-principles-011
+  - index: 3
+    situation: Một phép tổng hợp điểm thưởng áp dụng lần lượt hai hàm biến đổi số dư; kết quả chênh lệch khi đổi
+      thứ tự thực hiện dù tài liệu sản phẩm cho rằng thứ tự không quan trọng.
+    resolve: Xác định rõ thứ tự hợp hàm mong muốn trong đặc tả nghiệp vụ (`g(f(x))` hay `f(g(x))`, ví dụ cộng điểm
+      thưởng cố định trước hay nhân hệ số phần trăm trước), khóa chặt thứ tự thực thi trong pipeline xử lý và bổ
+      sung kiểm thử kiểm tra kết quả khi hai hàm không giao hoán. Áp dụng cho mọi chuỗi quy tắc tính giá, thuế,
+      chiết khấu và điểm thưởng.
+    knowledge: Phép hợp hàm `(g ∘ f)(x) = g(f(x))` nói chung không có tính giao hoán (`g ∘ f ≠ f ∘ g`). Ví dụ biến
+      đổi tuyến tính cộng hằng số và nhân hệ số cho kết quả khác nhau khi đổi thứ tự thực hiện.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nPhép **hợp hàm `(g ∘ f)(x) = g(f(x))`** nói chung **không có tính\
+      \ giao hoán** (`g ∘ f ≠ f ∘ g`).\n\n- **Nguyên nhân lỗi:** Pipeline điểm thưởng áp dụng hai hàm: `f(x) = x\
+      \ + 100` (cộng điểm thưởng cố định) và `g(x) = x * 2` (nhân đôi điểm ngày hội). Tài liệu cho rằng thứ tự không\
+      \ quan trọng.\n- **Phản ví dụ:** Với số dư ban đầu `x = 500`:\n  - `(g ∘ f)(500) = g(500 + 100) = 600 * 2\
+      \ = 1200`\n  - `(f ∘ g)(500) = f(500 * 2) = 1000 + 100 = 1100`\n  Chênh lệch `100` điểm ở mọi đầu vào! Chỉ\
+      \ khi hai hàm có cùng dạng đặc biệt (ví dụ đều là phép cộng hoặc đều là phép nhân) mới giao hoán.\n\n### 2.\
+      \ Chương trình Java kiểm chứng độc lập\n\n```java\nimport java.util.function.LongUnaryOperator;\n\npublic\
+      \ class G4C3_FunctionCompositionOrder {\n    static void verify(boolean cond, String msg) {\n        if (!cond)\
+      \ throw new AssertionError(msg);\n    }\n\n    public static void main(String[] args) {\n        LongUnaryOperator\
+      \ addBonus = x -> x + 100;   // f(x)\n        LongUnaryOperator doublePoints = x -> x * 2; // g(x)\n\n   \
+      \     // Hợp hàm theo 2 thứ tự ngược nhau:\n        LongUnaryOperator bonusThenDouble = addBonus.andThen(doublePoints);\
+      \ // g(f(x))\n        LongUnaryOperator doubleThenBonus = doublePoints.andThen(addBonus); // f(g(x))\n\n \
+      \       long basePoints = 500;\n        long r1 = bonusThenDouble.applyAsLong(basePoints); // (500 + 100)\
+      \ * 2 = 1200\n        long r2 = doubleThenBonus.applyAsLong(basePoints); // (500 * 2) + 100 = 1100\n\n   \
+      \     verify(r1 == 1200 && r2 == 1100 && r1 != r2,\n                \"g(f(x)) và f(g(x)) không giao hoán (1200\
+      \ != 1100)\");\n\n        // Kiểm chứng tính kết hợp (Associativity): (h ∘ g) ∘ f == h ∘ (g ∘ f)\n       \
+      \ LongUnaryOperator capAt1500 = x -> Math.min(x, 1500); // h(x)\n        LongUnaryOperator leftAssoc = (addBonus.andThen(doublePoints)).andThen(capAt1500);\n\
+      \        LongUnaryOperator rightAssoc = addBonus.andThen(doublePoints.andThen(capAt1500));\n        for (long\
+      \ x : new long[]{0, 500, 800, 1000}) {\n            verify(leftAssoc.applyAsLong(x) == rightAssoc.applyAsLong(x),\n\
+      \                    \"Hợp hàm không giao hoán nhưng PHẢI có tính kết hợp!\");\n        }\n        System.out.println(\"\
+      G4C3_FunctionCompositionOrder: All checks passed.\");\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành\
+      \ mở rộng\n\n- **Biên dịch và chạy:** `javac G4C3_FunctionCompositionOrder.java && java G4C3_FunctionCompositionOrder`\n\
+      - **Thực hành mở rộng:**\n  1. Giải phương trình xác định điểm hòa vốn khi kết hợp thuế VAT (`* 1.1`) và voucher\
+      \ giảm giá cố định (`- 50_000`): chứng minh `applyDiscountThenTax` luôn lợi cho người mua hơn `applyTaxThenDiscount`\
+      \ (chênh đúng `5_000`).\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-001
+      - mathematical-foundations-overview-003
+      - functions-005
+      - functions-011
+      - algebraic-structures-002
+      - matrices-and-linear-systems-004
+      - single-variable-calculus-001
+      - models-and-practice-002
+- groupID: 5
+  groupName: Phương pháp chứng minh toán học
+  cases:
+  - index: 0
+    situation: Trong review thuật toán loại bỏ phần tử trùng, lập trình viên kiểm thử nhiều dãy đầu vào rồi kết
+      luận thuật toán luôn đúng; nhóm cần xác định cách lập luận tổng quát vượt ngoài kiểm thử mẫu.
+    resolve: 'Kết hợp kiểm thử với chứng minh hình thức theo cấu trúc thuật toán: phát biểu rõ tiền điều kiện, hậu
+      điều kiện (dãy đầu ra chứa đúng tập phần tử phân biệt của đầu vào) và chỉ ra bất biến vòng lặp hoặc quy nạp
+      trên kích thước dãy để chứng minh đúng với mọi đầu vào hợp lệ có độ dài `n ≥ 0`. Áp dụng khi cần bảo đảm tính
+      đúng đắn tổng quát cho thuật toán cốt lõi.'
+    knowledge: Kiểm thử hữu hạn trên các mẫu đầu vào chỉ chứng minh thuật toán đúng trên những trường hợp đã thử
+      chứ không loại trừ được lỗi ở đầu vào khác; chứng minh toán học cho phép kết luận tính đúng đắn trên vô hạn
+      miền đầu vào hợp lệ.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nKiểm thử một số ca mẫu hữu hạn chỉ chứng minh thuật toán chạy\
+      \ đúng trên **những input đã thử**, không thể bảo đảm đúng trên vô hạn đầu vào hợp lệ có độ dài `n ≥ 0`.\n\
+      \n- **Lỗi cụ thể trong thuật toán loại trùng:** Giả sử lập trình viên chỉ lặp qua mảng và **chỉ so sánh phần\
+      \ tử kề nhau (`a[i] != a[i-1]`)** mà không có tiền điều kiện *\"mảng đã sắp xếp\"*, rồi test thử trên `[1,\
+      \ 1, 2, 3, 3]` và `[5]` thấy pass hết!\n- **Phản ví dụ & Lập luận tổng quát:** Với dãy không sắp xếp `[1,\
+      \ 2, 1]`, kiểm tra kề nhau giữ lại cả ba phần tử `[1, 2, 1]` (vẫn còn trùng `1`!). Để chứng minh đúng với\
+      \ mọi `n ≥ 0`, cần chỉ rõ **bất biến vòng lặp** (ví dụ khi dùng `LinkedHashSet`: sau `k` bước, `seen` chứa\
+      \ đúng tập phần tử phân biệt của `input[0..k-1]` và `result` giữ đúng thứ tự xuất hiện đầu tiên).\n\n### 2.\
+      \ Chương trình Java kiểm chứng độc lập\n\n```java\nimport java.util.*;\n\npublic class G5C0_DedupProofAndCounterexample\
+      \ {\n    // Thuật toán sai (ngộ nhận đúng vì pass vài test đã sắp xếp): chỉ lọc trùng kề nhau\n    static\
+      \ List<Integer> buggyAdjacentDedup(List<Integer> input) {\n        List<Integer> out = new ArrayList<>();\n\
+      \        for (int x : input) {\n            if (out.isEmpty() || !out.get(out.size() - 1).equals(x)) out.add(x);\n\
+      \        }\n        return out;\n    }\n\n    // Thuật toán đúng với bất biến: out chứa đúng các phần tử phân\
+      \ biệt của tiền tố input[0..i]\n    static List<Integer> provenDedup(List<Integer> input) {\n        Set<Integer>\
+      \ seen = new HashSet<>();\n        List<Integer> out = new ArrayList<>();\n        for (int i = 0; i < input.size();\
+      \ i++) {\n            int x = input.get(i);\n            if (seen.add(x)) out.add(x);\n            // Bất\
+      \ biến tại bước i: seen.size() == out.size() && seen == Set(input[0..i])\n            if (seen.size() != out.size()\
+      \ || !seen.equals(new HashSet<>(input.subList(0, i + 1)))) {\n                throw new AssertionError(\"\
+      Vi phạm bất biến vòng lặp tại i=\" + i);\n            }\n        }\n        return out;\n    }\n\n    static\
+      \ void verify(boolean cond, String msg) {\n        if (!cond) throw new AssertionError(msg);\n    }\n\n  \
+      \  public static void main(String[] args) {\n        // Các mẫu thử thuận lợi làm lập trình viên tin nhầm\
+      \ buggyAdjacentDedup là đúng:\n        List<Integer> sortedSample = List.of(1, 1, 2, 3, 3);\n        verify(buggyAdjacentDedup(sortedSample).equals(List.of(1,\
+      \ 2, 3)), \"Pass mẫu sorted\");\n\n        // Phản ví dụ chưa sắp xếp bác bỏ thuật toán thiếu tiền điều kiện:\n\
+      \        List<Integer> unsorted = List.of(1, 2, 1);\n        verify(buggyAdjacentDedup(unsorted).equals(List.of(1,\
+      \ 2, 1)), \"Thuật toán sai bỏ sót trùng 1!\");\n        verify(provenDedup(unsorted).equals(List.of(1, 2)),\
+      \ \"Thuật toán có bất biến xử lý đúng mọi dãy\");\n        verify(provenDedup(List.of()).isEmpty(), \"Kiểm\
+      \ tra trường hợp cơ sở n=0\");\n        System.out.println(\"G5C0_DedupProofAndCounterexample: All checks\
+      \ passed.\");\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và chạy:** `javac\
+      \ G5C0_DedupProofAndCounterexample.java && java G5C0_DedupProofAndCounterexample`\n- **Thực hành mở rộng:**\n\
+      \  1. Thêm kiểm tra hậu điều kiện tổng quát `isValidDedup(input, output)` xác nhận: (a) `Set(output).equals(Set(input))`\
+      \ và (b) `output.size() == Set(output).size()` trên 1.000 dãy sinh ngẫu nhiên.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-001
+      - mathematical-foundations-overview-004
+      - mathematical-foundations-overview-007
+      - predicate-logic-009
+      - predicate-logic-011
+      - proof-methods-012
+      - proof-methods-001
+      - proof-methods-013
+      - induction-and-invariants-001
+      - induction-and-invariants-009
+      - models-and-practice-003
+      - models-and-practice-004
+      - models-and-practice-013
+  - index: 1
+    situation: Một nhóm chứng minh quy tắc phân quyền bằng cách giả sử có người vừa bị khóa vừa truy cập thành công
+      và suy ra mâu thuẫn; reviewer không thống nhất điều kiện nào được phép giả sử.
+    resolve: 'Quy chuẩn cấu trúc chứng minh bằng phản chứng: chỉ giữ nguyên các tiền đề/luật hệ thống đã cho và
+      chỉ giả sử thêm phủ định của kết luận cần chứng minh (giả sử tồn tại người dùng bị khóa nhưng vẫn truy cập
+      thành công), rồi suy diễn hợp lệ từ các luật phân quyền để đi tới mâu thuẫn logic rõ ràng (như vừa cho phép
+      vừa từ chối). Không đưa thêm giả định phụ chưa được chứng minh vào giả thiết phản chứng.'
+    knowledge: 'Chứng minh phản chứng (proof by contradiction) dựa trên tautology `(¬P → (Q ∧ ¬Q)) → P`: bằng cách
+      giả sử kết luận `P` sai cùng với các tiên đề đúng sẵn có, nếu suy ra được một mâu thuẫn tất yếu thì kết luận
+      `P` bắt buộc đúng.'
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\n**Chứng minh bằng phản chứng (Proof by Contradiction)** dựa trên\
+      \ hằng đúng `(¬P → (Q ∧ ¬Q)) → P`:\n- Chỉ được phép giữ nguyên **các tiên đề/luật hệ thống đã cho** và **duy\
+      \ nhất một giả thiết phản chứng `¬P`** (phủ định của kết luận cần chứng minh).\n- **Lỗi của reviewer / người\
+      \ chứng minh:** Tự ý chèn thêm một *giả định phụ chưa được chứng minh* (ví dụ tự giả sử *\"mọi yêu cầu đều\
+      \ đi qua gateway A\"* dù hệ thống còn có endpoint nội bộ B), dẫn tới mâu thuẫn giả tạo hoặc chứng minh sai.\n\
+      - **Cấu trúc đúng:** Luật cho sẵn `(1) Locked(u) → ¬HasActiveRole(u)` và `(2) CanAccess(u) → HasActiveRole(u)`.\
+      \ Cần chứng minh `P: ∀u: Locked(u) → ¬CanAccess(u)`. Giả sử `¬P`: tồn tại `u₀` sao cho `Locked(u₀) ∧ CanAccess(u₀)`.\
+      \ Từ `(1)` suy ra `¬HasActiveRole(u₀)`, từ `(2)` suy ra `HasActiveRole(u₀)` -> **mâu thuẫn `Q ∧ ¬Q`** -> `P`\
+      \ đúng!\n\n### 2. Chương trình Java kiểm chứng độc lập\n\n```java\npublic class G5C1_ProofByContradictionAuth\
+      \ {\n    record UserState(boolean locked, boolean hasActiveRole, boolean canAccess) {}\n\n    // Hai tiên\
+      \ đề chính sách hệ thống bắt buộc:\n    static boolean axiom1_LockedHasNoRole(UserState u) { return !u.locked()\
+      \ || !u.hasActiveRole(); }\n    static boolean axiom2_AccessRequiresRole(UserState u) { return !u.canAccess()\
+      \ || u.hasActiveRole(); }\n\n    // Kết luận P cần chứng minh: Locked -> !CanAccess\n    static boolean conclusionP(UserState\
+      \ u) { return !u.locked() || !u.canAccess(); }\n\n    static void verify(boolean cond, String msg) {\n   \
+      \     if (!cond) throw new AssertionError(msg);\n    }\n\n    public static void main(String[] args) {\n \
+      \       // Kiểm chứng trên toàn bộ 2^3 = 8 trạng thái khả dĩ:\n        // Không tồn tại bất kỳ trạng thái\
+      \ nào vừa thỏa cả 2 tiên đề vừa thỏa ¬P (locked && canAccess)!\n        int contradictionCount = 0;\n    \
+      \    for (int mask = 0; mask < 8; mask++) {\n            UserState u = new UserState((mask & 4) != 0, (mask\
+      \ & 2) != 0, (mask & 1) != 0);\n            boolean axiomsHold = axiom1_LockedHasNoRole(u) && axiom2_AccessRequiresRole(u);\n\
+      \            boolean notP = u.locked() && u.canAccess(); // Giả thiết phản chứng ¬P\n            if (axiomsHold\
+      \ && notP) {\n                contradictionCount++;\n            }\n            // Hễ tiên đề đúng thì kết\
+      \ luận P bắt buộc đúng\n            if (axiomsHold) {\n                verify(conclusionP(u), \"Tiên đề đúng\
+      \ nhưng P sai tại \" + u);\n            }\n        }\n        verify(contradictionCount == 0, \"Không thể\
+      \ tồn tại trạng thái vừa thỏa tiên đề vừa thỏa ¬P!\");\n\n        // Phản ví dụ minh họa khi thiếu Tiên đề\
+      \ 2 (vd còn backdoor bỏ qua check role):\n        UserState backdoor = new UserState(true, false, true);\n\
+      \        verify(axiom1_LockedHasNoRole(backdoor) && !conclusionP(backdoor),\n                \"Nếu thiếu tiên\
+      \ đề 2, giả thiết phản chứng không dẫn tới mâu thuẫn!\");\n        System.out.println(\"G5C1_ProofByContradictionAuth:\
+      \ All checks passed.\");\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và\
+      \ chạy:** `javac G5C1_ProofByContradictionAuth.java && java G5C1_ProofByContradictionAuth`\n- **Thực hành\
+      \ mở rộng:**\n  1. Thêm trạng thái `isEmergencyAdmin` được phép truy cập bất chấp `hasActiveRole`: kiểm chứng\
+      \ xem tiên đề 2 có còn đúng không và kết luận `P` bị phá vỡ ở tổ hợp nào.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-004
+      - mathematical-foundations-overview-008
+      - proof-methods-004
+      - proof-methods-013
+      - models-and-practice-013
+  - index: 2
+    situation: Trong tài liệu thiết kế thuật toán, kỹ sư khẳng định nếu bước kiểm tra A thất bại thì B chắc chắn
+      thành công, nhưng lập luận từ mệnh đề A kéo theo B chưa đủ để bảo đảm kết luận.
+    resolve: 'Kiểm tra lại chiều suy luận trong tài liệu thiết kế: mệnh đề `A → B` tương đương với `¬B → ¬A` (nếu
+      `B` thất bại thì `A` đã thất bại), chứ hoàn toàn không cho phép suy ra `¬A → B` hay `¬A → ¬B`. Nếu thiết kế
+      thực sự cần ''ít nhất một trong `A` hoặc `B` thành công'', phải đặc tả rõ ràng phép tuyển `A ∨ B` (tương đương
+      `¬A → B`) thay vì viết `A → B`.'
+    knowledge: Từ mệnh đề kéo theo `A → B`, kết luận `¬A → ¬B` là ngụy biện phủ định tiền kiện (inverse fallacy),
+      còn `¬A → B` cũng không suy ra được vì `A` sai thì `B` có thể đúng hoặc sai. Chỉ mệnh đề phản đảo `¬B → ¬A`
+      mới tương đương logic với `A → B`.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nTừ mệnh đề kéo theo **`A → B`**:\n- Mệnh đề tương đương duy nhất\
+      \ là **phản đảo `¬B → ¬A`** (nếu `B` thất bại thì `A` chắc chắn đã thất bại).\n- Kết luận **`¬A → ¬B`** là\
+      \ **ngụy biện phủ định tiền kiện (inverse fallacy)**, và kết luận **`¬A → B`** (*nếu bước `A` thất bại thì\
+      \ `B` chắc chắn thành công*) càng không suy ra được từ `A → B`! Khi `A = false`, phép kéo theo `false → B`\
+      \ luôn đúng bất kể `B` đúng hay sai.\n- **Phản ví dụ:** Trong chuỗi xác thực, quy tắc gốc là `CacheValid(A)\
+      \ → ResponseOk(B)`. Nếu `CacheValid = false` (cache miss), hoàn toàn có thể xảy ra `ResponseOk = false` (DB\
+      \ sập). Nếu thiết kế muốn *\"ít nhất một trong `A` hoặc `B` thành công\"*, phải đặc tả là **`A ∨ B`** (tương\
+      \ đương `¬A → B`).\n\n### 2. Chương trình Java kiểm chứng độc lập\n\n```java\npublic class G5C2_InverseFallacyCheck\
+      \ {\n    static boolean implies(boolean p, boolean q) { return !p || q; }\n\n    static void verify(boolean\
+      \ cond, String msg) {\n        if (!cond) throw new AssertionError(msg);\n    }\n\n    public static void\
+      \ main(String[] args) {\n        // Mô hình thỏa luật (A -> B): ví dụ B thành công khi A thành công, nhưng\
+      \ khi A=false thì B có thể false!\n        boolean[][] validWorldStates = {\n                {true, true},\
+      \   // A=true, B=true -> A->B đúng\n                {false, true},  // A=false, B=true -> A->B đúng\n    \
+      \            {false, false}  // A=false, B=false -> A->B VẪN ĐÚNG! (Phản ví dụ bác bỏ ¬A -> B)\n        };\n\
+      \n        for (boolean[] state : validWorldStates) {\n            boolean a = state[0], b = state[1];\n  \
+      \          verify(implies(a, b), \"Trạng thái hợp lệ phải thỏa A -> B\");\n            verify(implies(!b,\
+      \ !a), \"Phản đảo ¬B -> ¬A luôn đúng cùng A -> B\");\n        }\n\n        // Bác bỏ suy luận sai của tài\
+      \ liệu thiết kế (từ A -> B suy ra ¬A -> B) tại (false, false):\n        boolean a = false, b = false;\n  \
+      \      verify(implies(a, b) && !implies(!a, b),\n                \"Tại (A=false, B=false), A->B đúng nhưng\
+      \ ¬A->B sai!\");\n\n        // Nếu đặc tả thực sự là A || B thì ¬A -> B mới đúng với mọi (A, B) thỏa đặc tả\n\
+      \        for (boolean x : new boolean[]{false, true}) {\n            for (boolean y : new boolean[]{false,\
+      \ true}) {\n                verify((x || y) == implies(!x, y), \"A ∨ B phải tương đương ¬A -> B\");\n    \
+      \        }\n        }\n        System.out.println(\"G5C2_InverseFallacyCheck: All checks passed.\");\n   \
+      \ }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và chạy:** `javac G5C2_InverseFallacyCheck.java\
+      \ && java G5C2_InverseFallacyCheck`\n- **Thực hành mở rộng:**\n  1. Kiểm tra luôn **ngụy biện phủ định tiền\
+      \ kiện `¬A → ¬B`** tại `(A=false, B=true)` và chứng minh nó chỉ tương đương với chiều đảo `B → A` chứ không\
+      \ tương đương `A → B`.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-004
+      - mathematical-language-008
+      - propositional-logic-003
+      - propositional-logic-008
+      - propositional-logic-010
+      - propositional-logic-011
+      - proof-methods-003
+      - proof-methods-013
+      - models-and-practice-013
+  - index: 3
+    situation: Đội phát triển bộ kiểm tra khóa chính muốn chứng minh tính duy nhất cho mọi bộ dữ liệu hợp lệ; một
+      ví dụ đối chứng ở dữ liệu nhập mới làm lộ lỗ hổng trong giả định ban đầu.
+    resolve: Phân tích ngay phản ví dụ vừa phát hiện để tìm xem giả định nào bị vi phạm (ví dụ bỏ qua phân biệt
+      chữ hoa/thường, khoảng trắng, giá trị null hay ký tự đặc biệt), thu hẹp/bổ sung điều kiện hợp lệ trong đặc
+      tả dữ liệu hoặc sửa thuật toán kiểm tra khóa chính cho bao phủ trường hợp mới, rồi chứng minh lại trên giả
+      định đã cập nhật. Áp dụng trong quá trình thẩm định tính đúng đắn đặc tả.
+    knowledge: 'Để bác bỏ một khẳng định phổ quát `∀x ∈ D: P(x)`, chỉ cần chỉ ra đúng một phần tử `x₀ ∈ D` sao cho
+      `P(x₀)` sai (phản ví dụ - counterexample). Phản ví dụ buộc phải sửa lại phát biểu (thu hẹp miền `D`) hoặc
+      sửa cơ chế bảo đảm `P`.'
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nĐể bác bỏ một khẳng định phổ quát **`∀x ∈ D: UniqueKey(x)`**,\
+      \ chỉ cần tìm **đúng một phản ví dụ `x₀ ∈ D`** làm hỏng tính duy nhất.\n\n- **Tình huống phát hiện lỗ hổng:**\
+      \ Bộ kiểm tra khóa chính ban đầu so sánh trực tiếp `equals()` phân biệt chữ hoa–thường và giữ khoảng trắng\
+      \ đầu/cuối trên giả định dữ liệu đã sạch. Khi dữ liệu nhập mới xuất hiện cặp `[\"User01\", \"user01 \"]`,\
+      \ với người dùng hoặc DB case-insensitive đó là **trùng khóa**, nhưng bộ kiểm tra ban đầu cho pass cả hai\
+      \ — đây chính là **phản ví dụ** phơi bày lỗ hổng trong giả định miền hợp lệ `D`.\n- **Giải pháp:** Chuẩn hóa\
+      \ khóa chính trước khi kiểm tra (`canonicalKey = raw.trim().toLowerCase(Locale.ROOT)`) hoặc từ chối ngay định\
+      \ dạng chưa chuẩn hóa ở biên nhập liệu.\n\n### 2. Chương trình Java kiểm chứng độc lập\n\n```java\nimport\
+      \ java.util.*;\n\npublic class G5C3_CounterexampleRefinesSpec {\n    static boolean buggyAllUnique(List<String>\
+      \ keys) {\n        // Lỗi: giả định ngầm input không có hoa/thường lẫn khoảng trắng\n        return new HashSet<>(keys).size()\
+      \ == keys.size();\n    }\n\n    static Optional<String> findDuplicateCanonical(List<String> keys) {\n    \
+      \    Set<String> seen = new HashSet<>();\n        for (String raw : keys) {\n            if (raw == null ||\
+      \ raw.isBlank()) return Optional.of(\"<BLANK_OR_NULL>\");\n            String canonical = raw.trim().toLowerCase(Locale.ROOT);\n\
+      \            if (!seen.add(canonical)) return Optional.of(raw); // Trả về phản ví dụ gây trùng\n        }\n\
+      \        return Optional.empty();\n    }\n\n    static void verify(boolean cond, String msg) {\n        if\
+      \ (!cond) throw new AssertionError(msg);\n    }\n\n    public static void main(String[] args) {\n        List<String>\
+      \ cleanSample = List.of(\"user01\", \"user02\", \"user03\");\n        verify(buggyAllUnique(cleanSample),\
+      \ \"Mẫu sạch qua mặt bộ kiểm tra cũ\");\n\n        // Phản ví dụ dữ liệu mới làm lộ giả định thiếu chuẩn hóa:\n\
+      \        List<String> counterExampleInput = List.of(\"User01\", \"user02\", \"user01 \");\n        verify(buggyAllUnique(counterExampleInput),\
+      \ \"Bộ kiểm tra cũ lọt trùng User01 vs 'user01 '\");\n        verify(findDuplicateCanonical(counterExampleInput).isPresent(),\n\
+      \                \"Bộ kiểm tra chuẩn hóa phải bắt được phản ví dụ trùng khóa\");\n        verify(findDuplicateCanonical(cleanSample).isEmpty(),\
+      \ \"Dữ liệu sạch vẫn hợp lệ\");\n        System.out.println(\"G5C3_CounterexampleRefinesSpec: All checks passed.\"\
+      );\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và chạy:** `javac G5C3_CounterexampleRefinesSpec.java\
+      \ && java G5C3_CounterexampleRefinesSpec`\n- **Thực hành mở rộng:**\n  1. Thêm phản ví dụ chứa khoảng trắng\
+      \ ở giữa (`\"user 01\"`) hoặc ký tự Unicode dấu tổ hợp (NFC vs NFD dùng `Normalizer.normalize(...)`) để mở\
+      \ rộng hàm chuẩn hóa.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-004
+      - mathematical-foundations-overview-008
+      - mathematical-language-008
+      - mathematical-language-009
+      - predicate-logic-003
+      - predicate-logic-006
+      - predicate-logic-009
+      - proof-methods-010
+      - proof-methods-009
+      - models-and-practice-003
+      - models-and-practice-013
+  - index: 4
+    situation: Quy trình chia công việc theo cặp dựa trên mệnh đề mọi số nguyên dương lớn hơn một đều thuộc một
+      trong hai trường hợp chẵn hoặc lẻ; lập luận sử dụng phân chia trường hợp nhưng bỏ sót trường hợp biên.
+    resolve: 'Kiểm tra tính phủ kín (exhaustiveness) và tính rời nhau của phép chia trường hợp: nếu quy trình áp
+      dụng cho toàn bộ số nguyên dương `n ≥ 1`, phải xử lý riêng trường hợp biên `n = 1` (không ghép được cặp hoàn
+      chỉnh) hoặc sửa lại giả thiết áp dụng rõ cho `n ≥ 2` hay số lượng phần tử chẵn. Áp dụng cho mọi lập luận phân
+      chia nhánh xử lý.'
+    knowledge: Chứng minh phân chia trường hợp (proof by cases) chỉ hợp lệ khi các trường hợp phủ toàn bộ miền xác
+      định (`C₁ ∨ C₂ ∨ ... ∨ Cₖ` luôn đúng với mọi đầu vào hợp lệ). Bỏ sót giá trị biên (như `n = 1` hoặc `n = 0`)
+      làm phép chứng minh mất tính đầy đủ và dễ gây lỗi biên trong mã nguồn.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\n**Chứng minh phân chia trường hợp (Proof by Cases)** chỉ hợp lệ\
+      \ khi các nhánh phân chia **phủ kín toàn bộ miền xác định** (`C₁ ∨ C₂ ∨ ... ∨ Cₖ` đúng với mọi đầu vào hợp\
+      \ lệ).\n\n- **Nguyên nhân lỗi:** Quy trình chia công việc theo cặp dựa trên giả định *\"mọi số nguyên dương\
+      \ lớn hơn 1 đều chẵn hoặc lẻ (≥ 3)\"* nhưng lại được áp dụng cho toàn miền `n ≥ 1` mà **bỏ sót trường hợp\
+      \ biên `n = 1`** (và trong nhiều bài toán lập trình còn có `n = 0`).\n- **Phản ví dụ:** Với `n = 1` công việc,\
+      \ nhánh chẵn không vào, nhánh lẻ giả sử tách thành `(n - 3) + 3` hoặc `1 cặp + phần dư` có thể truy cập phần\
+      \ tử thứ 2 (`jobs.get(1)`) gây `IndexOutOfBoundsException` hoặc tạo cặp khuyết người!\n\n### 2. Chương trình\
+      \ Java kiểm chứng độc lập\n\n```java\nimport java.util.*;\n\npublic class G5C4_ExhaustiveCaseAnalysis {\n\
+      \    // Lỗi: bỏ sót biên n = 0 và n = 1 khi ghép cặp tối thiểu 2 phần tử hoặc chia nhóm >= 2\n    static List<List<Integer>>\
+      \ buggyPairSchedule(List<Integer> jobs) {\n        List<List<Integer>> groups = new ArrayList<>();\n     \
+      \   if (jobs.size() % 2 == 0) {\n            for (int i = 0; i < jobs.size(); i += 2) groups.add(List.of(jobs.get(i),\
+      \ jobs.get(i + 1)));\n        } else {\n            // Giả định ngầm n >= 3 (lẻ > 1): ghép 3 phần tử đầu,\
+      \ phần còn lại ghép cặp 2!\n            groups.add(List.of(jobs.get(0), jobs.get(1), jobs.get(2))); // Nổ\
+      \ IndexOutOfBounds khi n = 1!\n            for (int i = 3; i < jobs.size(); i += 2) groups.add(List.of(jobs.get(i),\
+      \ jobs.get(i + 1)));\n        }\n        return groups;\n    }\n\n    // Đúng: các trường hợp phủ kín toàn\
+      \ miền n >= 0 (n=0, n=1, chẵn >=2, lẻ >=3)\n    static List<List<Integer>> exhaustivePairSchedule(List<Integer>\
+      \ jobs) {\n        int n = jobs.size();\n        if (n == 0) return List.of();\n        if (n == 1) return\
+      \ List.of(List.of(jobs.get(0))); // Xử lý tường minh trường hợp biên n=1\n        List<List<Integer>> groups\
+      \ = new ArrayList<>();\n        int start = 0;\n        if (n % 2 != 0) { // n lẻ >= 3\n            groups.add(List.of(jobs.get(0),\
+      \ jobs.get(1), jobs.get(2)));\n            start = 3;\n        }\n        for (int i = start; i < n; i +=\
+      \ 2) {\n            groups.add(List.of(jobs.get(i), jobs.get(i + 1)));\n        }\n        return groups;\n\
+      \    }\n\n    static void verify(boolean cond, String msg) {\n        if (!cond) throw new AssertionError(msg);\n\
+      \    }\n\n    public static void main(String[] args) {\n        // Phản ví dụ n = 1 gây crash ở nhánh lẻ giả\
+      \ định n > 1\n        boolean crashed = false;\n        try {\n            buggyPairSchedule(List.of(101));\n\
+      \        } catch (IndexOutOfBoundsException expected) {\n            crashed = true;\n        }\n        verify(crashed,\
+      \ \"Hàm thiếu trường hợp biên n=1 phải văng lỗi trên đầu vào 1 phần tử\");\n\n        // Kiểm chứng phủ kín\
+      \ toàn miền n = 0..10: tổng phần tử bảo toàn và không rớt phần tử nào\n        for (int n = 0; n <= 10; n++)\
+      \ {\n            List<Integer> input = new ArrayList<>();\n            for (int k = 0; k < n; k++) input.add(k);\n\
+      \            List<List<Integer>> res = exhaustivePairSchedule(input);\n            List<Integer> flattened\
+      \ = res.stream().flatMap(List::stream).toList();\n            verify(flattened.equals(input), \"Mất hoặc lệch\
+      \ phần tử tại n=\" + n);\n        }\n        System.out.println(\"G5C4_ExhaustiveCaseAnalysis: All checks\
+      \ passed.\");\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và chạy:** `javac\
+      \ G5C4_ExhaustiveCaseAnalysis.java && java G5C4_ExhaustiveCaseAnalysis`\n- **Thực hành mở rộng:**\n  1. Thêm\
+      \ ràng buộc nghiệp vụ: *mỗi nhóm phải có kích thước tối thiểu 2* -> khi `n = 1` phải ném `IllegalArgumentException`\
+      \ tường minh thay vì `IndexOutOfBoundsException` hoặc trả nhóm 1 người.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-004
+      - mathematical-foundations-overview-008
+      - proof-methods-006
+      - proof-methods-001
+      - models-and-practice-012
+      - models-and-practice-013
+- groupID: 6
+  groupName: Quy nạp, bất biến vòng lặp và tính dừng
+  cases:
+  - index: 0
+    situation: Nhóm thiết kế thuật toán tính tổng từ 1 đến n bằng đệ quy; phần kiểm thử với n bằng 1 thành công
+      nhưng lập luận từ n sang n+1 chưa chứng minh được công thức cho mọi n.
+    resolve: 'Hoàn chỉnh phép chứng minh bằng quy nạp toán học gồm đủ 2 bước: bước cơ sở kiểm chứng công thức đúng
+      tại `n = 1` (và `n = 0` nếu miền cho phép), bước quy nạp giả sử công thức đúng tại `k` (`S(k) = k(k+1)/2`)
+      rồi biến đổi đại số cho `S(k+1) = S(k) + (k+1) = (k+1)(k+2)/2` dựa đúng trên định nghĩa hàm đệ quy. Áp dụng
+      khi chứng minh tính đúng đắn của thuật toán đệ quy tuyến tính.'
+    knowledge: 'Chứng minh quy nạp (mathematical induction) đòi hỏi cả cơ sở quy nạp `P(n₀)` và bước chuyển quy
+      nạp `∀k ≥ n₀: P(k) → P(k+1)`. Thiếu bước chuyển đại số từ `k` sang `k+1` thì kết quả đúng ở `n = 1` không
+      thể kéo dài lên mọi số tự nhiên.'
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nChứng minh quy nạp toán học đòi hỏi **hai phần bắt buộc**: (1)\
+      \ **Bước cơ sở `P(n₀)`** (ví dụ `n = 0` và `n = 1`); (2) **Bước chuyển quy nạp `P(k) → P(k + 1)`** dựa đúng\
+      \ trên định nghĩa đệ quy của hàm.\n\n- **Nguyên nhân lỗi khi chỉ kiểm thử `n = 1`:** Một hàm đệ quy viết sai\
+      \ ở bước chuyển — chẳng hạn `sum(n) = sum(n - 1) + 1` thay vì `sum(n - 1) + n`, hoặc thiếu `n == 0` — **vẫn\
+      \ trả về đúng tại `n = 1`** (`sum(1) = 1`), đánh lừa ca test cơ sở!\n- **Chứng minh quy nạp đúng cho `sum(n)\
+      \ = n(n + 1)/2`:**\n  - *Cơ sở (`n = 0`):* `sum(0) = 0 = 0(0+1)/2` (đúng).\n  - *Quy nạp:* Giả sử `sum(k)\
+      \ = k(k+1)/2` với `k ≥ 0`. Khi đó `sum(k+1) = sum(k) + (k+1) = k(k+1)/2 + (k+1) = (k+1)(k+2)/2` (đúng với\
+      \ `k+1`).\n\n### 2. Chương trình Java kiểm chứng độc lập\n\n```java\npublic class G6C0_InductionSumProof {\n\
+      \    // Hàm lỗi: chỉ đúng ở n = 0 và n = 1, sai bước chuyển k -> k+1!\n    static long buggySum(int n) {\n\
+      \        if (n <= 0) return 0;\n        return buggySum(n - 1) + 1; // Sai: cộng 1 thay vì cộng n!\n    }\n\
+      \n    // Hàm đúng khớp định nghĩa truy hồi S(n) = S(n-1) + n\n    static long recursiveSum(int n) {\n    \
+      \    if (n <= 0) return 0;\n        return recursiveSum(n - 1) + n;\n    }\n\n    static long closedForm(int\
+      \ n) {\n        return (long) n * (n + 1) / 2;\n    }\n\n    static void verify(boolean cond, String msg)\
+      \ {\n        if (!cond) throw new AssertionError(msg);\n    }\n\n    public static void main(String[] args)\
+      \ {\n        // Kiểm thử chỉ tại n = 1 không phát hiện được lỗi của buggySum!\n        verify(buggySum(1)\
+      \ == closedForm(1), \"Tại n=1, hàm lỗi vẫn cho kết quả đúng = 1\");\n\n        // Phản ví dụ ở n = 2 bác bỏ\
+      \ hàm lỗi ngay lập tức:\n        verify(buggySum(2) != closedForm(2), \"Tại n=2, bước chuyển quy nạp sai làm\
+      \ buggySum=2 != 3\");\n\n        // Kiểm chứng bước cơ sở (n=0,1) và bước quy nạp S(k+1) = S(k) + (k+1) ==\
+      \ closedForm(k+1)\n        for (int n = 0; n <= 200; n++) {\n            long r = recursiveSum(n);\n     \
+      \       long f = closedForm(n);\n            verify(r == f, \"Lệch công thức tại n=\" + n);\n            if\
+      \ (n > 0) {\n                verify(recursiveSum(n) == closedForm(n - 1) + n, \"Kiểm chứng trực tiếp bước\
+      \ quy nạp tại n=\" + n);\n            }\n        }\n        System.out.println(\"G6C0_InductionSumProof: All\
+      \ checks passed.\");\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và chạy:**\
+      \ `javac G6C0_InductionSumProof.java && java G6C0_InductionSumProof`\n- **Thực hành mở rộng:**\n  1. Dùng\
+      \ quy nạp tương tự để chứng minh công thức tổng bình phương `1² + 2² + ... + n² = n(n + 1)(2n + 1) / 6` và\
+      \ kiểm chứng bằng Java cho `n = 0..200`.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-001
+      - mathematical-foundations-overview-004
+      - mathematical-foundations-overview-008
+      - proof-methods-001
+      - proof-methods-012
+      - induction-and-invariants-001
+      - induction-and-invariants-002
+      - sequences-and-sums-005
+      - sequences-and-sums-012
+      - recursion-and-recurrences-003
+      - recursion-and-recurrences-004
+      - models-and-practice-004
+  - index: 1
+    situation: Một cây thư mục nhiều cấp được quét đệ quy để đếm tổng file; người viết tài liệu bảo đảm số đếm chính
+      xác ở mọi độ sâu nhưng chưa chỉ ra bất biến hoặc bước quy nạp theo cấu trúc cây.
+    resolve: 'Sử dụng quy nạp cấu trúc (structural induction) trên cây: chứng minh ở trường hợp cơ sở (thư mục rỗng
+      hoặc nút lá chứa số tệp cục bộ đếm chính xác), sau đó giả sử hàm đệ quy trả về đúng tổng số tệp cho mọi thư
+      mục con trực tiếp và chứng minh phép cộng các kết quả con cộng số tệp tại nút hiện tại cho ra đúng tổng số
+      tệp của cả cây con. Áp dụng cho thuật toán duyệt cây và cấu trúc dữ liệu đệ quy.'
+    knowledge: 'Quy nạp cấu trúc mở rộng quy nạp số học sang các kiểu dữ liệu đệ quy như cây hoặc danh sách liên
+      kết: nếu tính chất đúng trên mọi cấu phần cơ sở (nút lá/rỗng) và được bảo toàn qua mọi phép dựng cấu trúc
+      từ các cây con nhỏ hơn, tính chất đúng với mọi cây hữu hạn.'
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\n**Quy nạp cấu trúc (Structural Induction)** trên cây hữu hạn gồm:\n\
+      1. **Trường hợp cơ sở:** Với nút lá (không có thư mục con), tổng số file trả về đúng bằng số file cục bộ tại\
+      \ nút đó.\n2. **Bước quy nạp cấu trúc:** Giả sử `countFiles(child)` trả về đúng tổng file cho mọi cây con\
+      \ trực tiếp `child ∈ node.children`. Khi đó `node.localFiles + ∑ countFiles(child)` bằng tổng số file của\
+      \ toàn cây con gốc `node` (vì tập các thư mục con đôi một rời nhau trên cây).\n\n- **Lỗi phổ biến khi thiếu\
+      \ bước quy nạp cấu trúc:** Quên cộng `node.localFiles` ở nút trung gian (chỉ đếm file ở lá), hoặc xử lý sai\
+      \ trường hợp thư mục rỗng.\n\n### 2. Chương trình Java kiểm chứng độc lập\n\n```java\nimport java.util.List;\n\
+      \npublic class G6C1_StructuralInductionTreeCount {\n    record DirNode(String name, int localFiles, List<DirNode>\
+      \ children) {}\n\n    // Hàm lỗi: chỉ đếm file khi là nút lá (bỏ sót file nằm trong thư mục cha có thư mục\
+      \ con!)\n    static int buggyCountLeafOnly(DirNode node) {\n        if (node.children().isEmpty()) return\
+      \ node.localFiles();\n        int sum = 0;\n        for (DirNode child : node.children()) sum += buggyCountLeafOnly(child);\n\
+      \        return sum;\n    }\n\n    // Hàm đúng theo quy nạp cấu trúc: cơ sở (children rỗng -> localFiles)\
+      \ + bước quy nạp (localFiles + ∑ child)\n    static int provenCountFiles(DirNode node) {\n        int total\
+      \ = node.localFiles();\n        for (DirNode child : node.children()) {\n            total += provenCountFiles(child);\n\
+      \        }\n        return total;\n    }\n\n    static void verify(boolean cond, String msg) {\n        if\
+      \ (!cond) throw new AssertionError(msg);\n    }\n\n    public static void main(String[] args) {\n        DirNode\
+      \ tree = new DirNode(\"root\", 2, List.of(\n                new DirNode(\"src\", 3, List.of(\n           \
+      \             new DirNode(\"main\", 5, List.of()),\n                        new DirNode(\"empty\", 0, List.of())\n\
+      \                )),\n                new DirNode(\"docs\", 4, List.of())\n        ));\n        // Tổng file\
+      \ thật: 2 (root) + 3 (src) + 5 (main) + 0 (empty) + 4 (docs) = 14\n        verify(buggyCountLeafOnly(tree)\
+      \ == 9, \"Hàm lỗi bỏ sót 5 file tại root và src\");\n        verify(provenCountFiles(tree) == 14, \"Quy nạp\
+      \ cấu trúc phải đếm đủ 14 file\");\n\n        // Trường hợp cơ sở: nút rỗng và nút lá\n        verify(provenCountFiles(new\
+      \ DirNode(\"empty\", 0, List.of())) == 0, \"Cơ sở rỗng = 0\");\n        verify(provenCountFiles(new DirNode(\"\
+      leaf\", 7, List.of())) == 7, \"Cơ sở lá = 7\");\n        System.out.println(\"G6C1_StructuralInductionTreeCount:\
+      \ All checks passed.\");\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và\
+      \ chạy:** `javac G6C1_StructuralInductionTreeCount.java && java G6C1_StructuralInductionTreeCount`\n- **Thực\
+      \ hành mở rộng:**\n  1. Dùng quy nạp cấu trúc cài đặt và chứng minh hàm `height(DirNode)` (chiều cao của nút\
+      \ lá bằng `0`, nút cha bằng `1 + max(height(child))`).\n"
+    readmeRelated:
+      anchorList:
+      - induction-and-invariants-005
+      - induction-and-invariants-006
+      - recursion-and-recurrences-001
+      - trees-010
+      - models-and-practice-004
+  - index: 2
+    situation: Thuật toán sắp xếp chèn được đánh giá là đúng sau từng vòng lặp; nhóm phải giải thích điều gì được
+      duy trì ở phần dãy đã xử lý khi thêm phần tử tiếp theo.
+    resolve: 'Phát biểu tường minh bất biến vòng lặp (loop invariant) cho thuật toán sắp xếp chèn tại đầu mỗi lượt
+      `i`: mảng con `A[0..i-1]` gồm đúng các phần tử ban đầu ở vị trí `0..i-1` nhưng đã được sắp theo thứ tự tăng
+      dần; sau đó chứng minh ba phần: khởi tạo (đúng với `i = 1`), duy trì (chèn `A[i]` vào đúng vị trí bảo toàn
+      thứ tự và tập phần tử cho `i+1`) và kết thúc (khi `i = n`, toàn bộ `A[0..n-1]` đã được sắp xếp). Áp dụng khi
+      chứng minh thuật toán lặp.'
+    knowledge: Bất biến vòng lặp là một vị từ đúng trước lần lặp đầu tiên và luôn được bảo toàn sau mỗi bước lặp.
+      Khi vòng lặp kết thúc, kết hợp bất biến với điều kiện dừng (`i = n`) sẽ suy ra trực tiếp hậu điều kiện đúng
+      đắn của thuật toán.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nĐể chứng minh **Sắp xếp chèn (Insertion Sort)** đúng với mọi mảng\
+      \ `A[0..n-1]`, ta phát biểu **bất biến vòng lặp** tại đầu mỗi lượt `i` (`1 ≤ i ≤ n`):\n> *\"Mảng con `A[0..i-1]`\
+      \ chứa đúng các phần tử ban đầu ở vị trí `0..i-1`, và đã được sắp xếp không giảm (`A[0] ≤ A[1] ≤ ... ≤ A[i-1]`).\"\
+      *\n\nBa pha chứng minh:\n1. **Khởi tạo (`i = 1`):** Mảng con `A[0..0]` chỉ có 1 phần tử nên hiển nhiên đã\
+      \ sắp xếp.\n2. **Duy trì (`i → i+1`):** Dịch các phần tử lớn hơn `key = A[i]` sang phải 1 vị trí rồi chèn\
+      \ `key` vào khe trống; khi đó `A[0..i]` giữ nguyên tập phần tử và vẫn có thứ tự không giảm.\n3. **Kết thúc\
+      \ (`i = n`):** Kết hợp bất biến với điều kiện dừng `i = n` suy ra `A[0..n-1]` là hoán vị đã sắp xếp của mảng\
+      \ gốc.\n\n- **Phản ví dụ lỗi biên:** Nếu điều kiện chèn dịch phải viết sai thành `while (j > 0 && a[j] > key)`\
+      \ (quên vị trí `j == 0`) hoặc sai thành `j >= 0 && a[j] < key`, bất biến lập tức bị phá vỡ ngay ở vòng lặp\
+      \ đầu tiên khi `key` nhỏ hơn `a[0]`.\n\n### 2. Chương trình Java kiểm chứng độc lập\n\n```java\nimport java.util.*;\n\
+      \npublic class G6C2_InsertionSortLoopInvariant {\n    static boolean isNonDecreasing(int[] a, int endExclusive)\
+      \ {\n        for (int k = 1; k < endExclusive; k++) {\n            if (a[k - 1] > a[k]) return false;\n  \
+      \      }\n        return true;\n    }\n\n    static boolean sameMultiset(int[] a, int[] b, int endExclusive)\
+      \ {\n        int[] ca = Arrays.copyOf(a, endExclusive);\n        int[] cb = Arrays.copyOf(b, endExclusive);\n\
+      \        Arrays.sort(ca);\n        Arrays.sort(cb);\n        return Arrays.equals(ca, cb);\n    }\n\n    //\
+      \ Lỗi biên: j > 0 bỏ sót phần tử đầu mảng a[0]!\n    static void buggyInsertionSort(int[] a) {\n        for\
+      \ (int i = 1; i < a.length; i++) {\n            int key = a[i], j = i - 1;\n            while (j > 0 && a[j]\
+      \ > key) { // LỖI: phải là j >= 0!\n                a[j + 1] = a[j];\n                j--;\n            }\n\
+      \            a[j + 1] = key;\n        }\n    }\n\n    static void insertionSortWithInvariantCheck(int[] a)\
+      \ {\n        int[] original = a.clone();\n        if (a.length == 0) return;\n        // 1. Khởi tạo: i =\
+      \ 1 -> A[0..0] thỏa bất biến\n        verify(isNonDecreasing(a, 1) && sameMultiset(a, original, 1), \"Khởi\
+      \ tạo thất bại\");\n        for (int i = 1; i < a.length; i++) {\n            int key = a[i], j = i - 1;\n\
+      \            while (j >= 0 && a[j] > key) {\n                a[j + 1] = a[j];\n                j--;\n    \
+      \        }\n            a[j + 1] = key;\n            // 2. Duy trì: sau bước i, A[0..i] phải thỏa bất biến!\n\
+      \            verify(isNonDecreasing(a, i + 1) && sameMultiset(a, original, i + 1),\n                    \"\
+      Vi phạm bất biến tại i=\" + i);\n        }\n        // 3. Kết thúc: i == n -> toàn bộ mảng đã sắp xếp\n  \
+      \      verify(isNonDecreasing(a, a.length) && sameMultiset(a, original, a.length), \"Hậu điều kiện sai\");\n\
+      \    }\n\n    static void verify(boolean cond, String msg) {\n        if (!cond) throw new AssertionError(msg);\n\
+      \    }\n\n    public static void main(String[] args) {\n        int[] buggyInput = {5, 1, 4, 2};\n       \
+      \ buggyInsertionSort(buggyInput);\n        verify(buggyInput[0] == 5 && !isNonDecreasing(buggyInput, buggyInput.length),\n\
+      \                \"Thuật toán lỗi giữ nguyên 5 ở đầu mảng vì thiếu j >= 0\");\n\n        for (int[] test :\
+      \ new int[][]{{}, {7}, {5, 1, 4, 2}, {3, 3, -1, 0, 9}}) {\n            insertionSortWithInvariantCheck(test);\n\
+      \        }\n        System.out.println(\"G6C2_InsertionSortLoopInvariant: All checks passed.\");\n    }\n\
+      }\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và chạy:** `javac G6C2_InsertionSortLoopInvariant.java\
+      \ && java G6C2_InsertionSortLoopInvariant`\n- **Thực hành mở rộng:**\n  1. Phát biểu bất biến vòng lặp cho\
+      \ **Tìm kiếm nhị phân (Binary Search)** (`target` nếu tồn tại thì luôn nằm trong `A[low..high]`) và gắn `verify(...)`\
+      \ kiểm tra sau mỗi bước thu hẹp `[low..high]`.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-001
+      - mathematical-foundations-overview-004
+      - mathematical-foundations-overview-008
+      - propositional-logic-012
+      - proof-methods-001
+      - proof-methods-002
+      - proof-methods-011
+      - proof-methods-013
+      - induction-and-invariants-008
+      - induction-and-invariants-009
+      - models-and-practice-003
+      - models-and-practice-004
+      - models-and-practice-013
+  - index: 3
+    situation: Trong bài toán chia số tiền thành các mệnh giá cố định, đội kỹ thuật dùng quy nạp thường cho một
+      phát biểu phụ thuộc đồng thời vào hai số liền trước và gặp bế tắc ở bước chứng minh.
+    resolve: 'Chuyển từ quy nạp yếu (chỉ giả sử đúng tại `n-1`) sang quy nạp mạnh (strong induction): giả sử phát
+      biểu đúng với mọi giá trị từ trường hợp cơ sở `n₀` cho tới `k` (`∀j ∈ [n₀, k]: P(j)`), nhờ đó ở bước `k+1`
+      có thể sử dụng trực tiếp giả thiết quy nạp cho cả `k`, `k-1` hay `k+1-m` (ứng với các mệnh giá nhỏ hơn), kèm
+      đầy đủ các trường hợp cơ sở ban đầu tương ứng với kích thước bước lùi lớn nhất.'
+    knowledge: Quy nạp mạnh (strong induction) giả sử mệnh đề đúng cho toàn bộ tiền tố `n₀..k` thay vì chỉ `k`,
+      có sức mạnh logic tương đương quy nạp thường nhưng tự nhiên và cần thiết khi bài toán có bước truy hồi phụ
+      thuộc nhiều giá trị trước đó (như đổi tiền hay dãy Fibonacci).
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nBài toán kinh điển: *Chứng minh mọi số tiền nguyên `n ≥ 8` đều\
+      \ đổi được thành tổng của các đồng mệnh giá `3` và `5` (`3a + 5b = n` với `a, b ≥ 0`).*\n\n- **Vì sao quy\
+      \ nạp yếu thất bại:** Nếu chỉ giả sử đúng tại `k` (`P(k)`), muốn chứng minh cho `k + 1` ta không thể tự nhiên\
+      \ suy ra `k + 1` từ `k` nếu không biết đổi `k` thế nào; nhưng thực tế `k + 1 = (k - 2) + 3`, tức bước chuyển\
+      \ cần dùng giả thiết quy nạp ở **`k - 2` (lùi 3 đơn vị)**!\n- **Cách sửa bằng Quy nạp mạnh (Strong Induction):**\n\
+      \  - *Các trường hợp cơ sở (đủ 3 giá trị liên tiếp tương ứng bước lùi `3`):* `8 = 3 + 5`, `9 = 3 + 3 + 3`,\
+      \ `10 = 5 + 5`.\n  - *Bước quy nạp mạnh:* Giả sử mọi `j` với `8 ≤ j ≤ k` (`k ≥ 10`) đều đổi được. Xét `k +\
+      \ 1 ≥ 11`: ta có `(k + 1) - 3 = k - 2 ≥ 8` và `k - 2 ≤ k`, nên theo giả thiết quy nạp mạnh `k - 2` đổi được\
+      \ thành `3a + 5b`; cộng thêm một đồng `3` được `3(a+1) + 5b = k + 1`.\n\n### 2. Chương trình Java kiểm chứng\
+      \ độc lập\n\n```java\npublic class G6C3_StrongInductionCoinChange {\n    record Coins(int threes, int fives)\
+      \ {}\n\n    // Xây dựng lời giải trực tiếp theo chứng minh quy nạp mạnh (3 cơ sở + lùi 3)\n    static Coins\
+      \ solveByStrongInduction(int n) {\n        if (n < 8) throw new IllegalArgumentException(\"Không đổi được\
+      \ với n < 8 (ngoại trừ 3, 5, 6)\");\n        Coins[] dp = new Coins[Math.max(n + 1, 11)];\n        // 3 trường\
+      \ hợp cơ sở liên tiếp ứng với bước lùi -3:\n        dp[8] = new Coins(1, 1);  // 3*1 + 5*1 = 8\n        dp[9]\
+      \ = new Coins(3, 0);  // 3*3 + 5*0 = 9\n        dp[10] = new Coins(0, 2); // 3*0 + 5*2 = 10\n        for (int\
+      \ k = 11; k <= n; k++) {\n            // Bước quy nạp mạnh: dùng nghiệm tại k - 3 (không phải k - 1!)\n  \
+      \          Coins prev = dp[k - 3];\n            dp[k] = new Coins(prev.threes() + 1, prev.fives());\n    \
+      \    }\n        return dp[n];\n    }\n\n    static void verify(boolean cond, String msg) {\n        if (!cond)\
+      \ throw new AssertionError(msg);\n    }\n\n    public static void main(String[] args) {\n        // Phản ví\
+      \ dụ nếu thiếu trường hợp cơ sở (chỉ kiểm tra n = 8) hoặc n = 7:\n        verify(!canRepresent(7), \"n = 7\
+      \ là số nguyên dương lớn nhất không biểu diễn được bởi 3 và 5\");\n\n        // Kiểm chứng nghiệm quy nạp\
+      \ mạnh cho toàn bộ n = 8..500\n        for (int n = 8; n <= 500; n++) {\n            Coins c = solveByStrongInduction(n);\n\
+      \            verify(c.threes() >= 0 && c.fives() >= 0 && 3 * c.threes() + 5 * c.fives() == n,\n          \
+      \          \"Sai nghiệm tại n=\" + n);\n        }\n        System.out.println(\"G6C3_StrongInductionCoinChange:\
+      \ All checks passed.\");\n    }\n\n    static boolean canRepresent(int n) {\n        for (int a = 0; 3 * a\
+      \ <= n; a++) {\n            if ((n - 3 * a) % 5 == 0) return true;\n        }\n        return false;\n   \
+      \ }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và chạy:** `javac G6C3_StrongInductionCoinChange.java\
+      \ && java G6C3_StrongInductionCoinChange`\n- **Thực hành mở rộng:**\n  1. Đổi mệnh giá thành `4` và `7`: xác\
+      \ định cận Frobenius (`4*7 - 4 - 7 = 17` không đổi được, mọi `n ≥ 18` đổi được), chứng minh bằng quy nạp mạnh\
+      \ với `4` trường hợp cơ sở `18, 19, 20, 21`.\n"
+    readmeRelated:
+      anchorList:
+      - induction-and-invariants-003
+      - induction-and-invariants-012
+      - sequences-and-sums-012
+      - recursion-and-recurrences-002
+      - recursion-and-recurrences-004
+      - models-and-practice-004
+  - index: 4
+    situation: Một giao thức gửi lại gói tin cho phép số lần thử bất kỳ; reviewer yêu cầu giải thích vì sao quy
+      trình phải kết thúc, nhưng tài liệu mới chứng minh tính đúng khi nó kết thúc.
+    resolve: Bổ sung cơ chế bảo đảm tính dừng (termination) bằng một hàm biến thiên (loop variant / ranking function)
+      đơn điệu giảm về một cận dưới hữu hạn — ví dụ đặt `max_retries` hữu hạn làm biến đếm giảm dần sau mỗi lần
+      gửi lại hoặc đặt tổng thời gian hết hạn (deadline) buộc thoát khi `remaining <= 0`; tách bạch trong tài liệu
+      giữa tính đúng từng phần và tính đúng toàn phần.
+    knowledge: Tính đúng từng phần (partial correctness) chỉ khẳng định đầu ra đúng nếu thuật toán kết thúc, còn
+      tính đúng toàn phần (total correctness) bằng tính đúng từng phần cộng với chứng minh tính dừng. Để chứng minh
+      dừng, cần một đại lượng thuộc tập có thứ tự tốt (như số nguyên không âm) giảm nghiêm ngặt sau mỗi bước.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\n**Tính đúng toàn phần (Total Correctness)** = **Tính đúng từng\
+      \ phần (Partial Correctness)** + **Tính dừng (Termination)**.\n\n- **Nguyên nhân lỗi:** Một giao thức gửi\
+      \ lại gói tin có vòng lặp `while (!ackReceived) { send(packet); }`. Khi có gói tin đến (`ackReceived == true`),\
+      \ kết quả trả về đúng (thỏa *partial correctness*). Nhưng nếu mạng đứt vĩnh viễn (`ackReceived` luôn `false`),\
+      \ vòng lặp chạy vô hạn (vi phạm *termination*)!\n- **Cách chứng minh tính dừng:** Gắn một **hàm biến thiên\
+      \ (loop variant / ranking function)** `V ≥ 0` thuộc tập số nguyên không âm sao cho **sau mỗi lần lặp, `V`\
+      \ giảm nghiêm ngặt (`V_next <= V - 1`)** và vòng lặp dừng khi `V == 0` (ví dụ `remainingRetries` giảm dần\
+      \ từ `maxRetries` về `0`, hoặc `remainingTimeMs` giảm về `0`).\n\n### 2. Chương trình Java kiểm chứng độc\
+      \ lập\n\n```java\nimport java.util.function.BooleanSupplier;\n\npublic class G6C4_TerminationVariantProof\
+      \ {\n    // Mô phỏng sai: có partial correctness (nếu ack=true trả đúng), NHƯNG không có termination!\n  \
+      \  static boolean buggyRetryUntilAck(BooleanSupplier trySend, int simulatedMaxStepsBeforeAbort) {\n      \
+      \  int steps = 0;\n        while (true) {\n            if (trySend.getAsBoolean()) return true;\n        \
+      \    steps++;\n            if (steps >= simulatedMaxStepsBeforeAbort) return false; // Chặn giả để tránh treo\
+      \ test!\n        }\n    }\n\n    // Đúng (Total Correctness): có variant `remainingRetries` giảm nghiêm ngặt\
+      \ >= 1 mỗi bước\n    static boolean totalCorrectRetry(BooleanSupplier trySend, int maxRetries) {\n       \
+      \ if (maxRetries < 0) throw new IllegalArgumentException(\"maxRetries >= 0\");\n        int variant = maxRetries;\
+      \ // Biến thể không âm\n        while (variant > 0) {\n            int prevVariant = variant;\n          \
+      \  if (trySend.getAsBoolean()) return true; // Partial correctness: trả về ngay khi ACK\n            variant--;\
+      \ // Giảm nghiêm ngặt hướng về 0\n            if (variant >= prevVariant || variant < 0) {\n             \
+      \   throw new AssertionError(\"Vi phạm điều kiện hàm biến thiên dừng!\");\n            }\n        }\n    \
+      \    return false; // Đảm bảo dừng sau tối đa maxRetries lần thử\n    }\n\n    static void verify(boolean\
+      \ cond, String msg) {\n        if (!cond) throw new AssertionError(msg);\n    }\n\n    public static void\
+      \ main(String[] args) {\n        // Kịch bản mạng chết vĩnh viễn (ACK không bao giờ tới)\n        BooleanSupplier\
+      \ permanentlyDown = () -> false;\n\n        // Giao thức không giới hạn chạy vượt ngưỡng vô hạn (ở đây mô\
+      \ phỏng chạm ngưỡng 1000 bước)\n        int[] calls = {0};\n        buggyRetryUntilAck(() -> { calls[0]++;\
+      \ return permanentlyDown.getAsBoolean(); }, 1000);\n        verify(calls[0] == 1000, \"Giao thức thiếu variant\
+      \ không tự dừng khi mạng hỏng!\");\n\n        // Giao thức có variant = 5 chắc chắn dừng đúng sau 5 lần thử\n\
+      \        int[] boundedCalls = {0};\n        boolean ok = totalCorrectRetry(() -> { boundedCalls[0]++; return\
+      \ false; }, 5);\n        verify(!ok && boundedCalls[0] == 5, \"Phải dừng chính xác sau 5 lượt thử\");\n\n\
+      \        // Kịch bản thành công ở lần thử thứ 3\n        int[] flakeyCalls = {0};\n        boolean recovered\
+      \ = totalCorrectRetry(() -> (++flakeyCalls[0]) == 3, 5);\n        verify(recovered && flakeyCalls[0] == 3,\
+      \ \"Vẫn bảo toàn partial correctness khi ACK đến ở lần 3\");\n        System.out.println(\"G6C4_TerminationVariantProof:\
+      \ All checks passed.\");\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và\
+      \ chạy:** `javac G6C4_TerminationVariantProof.java && java G6C4_TerminationVariantProof`\n- **Thực hành mở\
+      \ rộng:**\n  1. Thêm tiêu chí dừng kép theo cặp `(remainingRetries, remainingBudgetMs)` (tức thứ tự từ điển\
+      \ trên hai biến không âm) và kiểm chứng vòng lặp dừng ngay khi *một trong hai* chạm `0`.\n"
+    readmeRelated:
+      anchorList:
+      - proof-methods-001
+      - induction-and-invariants-004
+      - induction-and-invariants-010
+      - induction-and-invariants-011
+      - functions-012
+      - recursion-and-recurrences-001
+      - models-and-practice-003
+      - models-and-practice-004
+- groupID: 7
+  groupName: Tổ hợp đếm và mô hình đồ thị
+  cases:
+  - index: 0
+    situation: Khi phân ca trực cho 12 kỹ sư vào ba nhóm, ban điều hành tính số cách phân công mà không phân biệt
+      các nhóm có nhãn hay không và nhận kết quả lệch nhiều lần.
+    resolve: 'Xác định rõ mô hình phân nhóm từ yêu cầu vận hành: nếu ba nhóm có vai trò/nhãn phân biệt (như Ca Sáng,
+      Ca Chiều, Ca Tối) và mỗi nhóm 4 người, dùng hệ số đa thức `12! / (4!4!4!)` (hay `C(12,4) * C(8,4) * C(4,4)`);
+      nếu ba nhóm hoàn toàn không phân biệt nhãn, phải chia kết quả đó cho `3!` (số hoán vị của 3 nhóm) để tránh
+      đếm trùng các cách chia giống hệt nhau về thành phần. Áp dụng cho mọi bài toán phân hoạch tập hữu hạn.'
+    knowledge: 'Phân biệt tập con/nhóm có nhãn (labeled partitions) và không nhãn (unlabeled partitions) quyết định
+      phép chia khử đối xứng: hoán vị giữa `k` nhóm giống nhau có cùng kích thước tạo ra `k!` bản sao trùng lặp
+      nếu không phân biệt nhãn nhóm.'
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nKhi chia `12` kỹ sư thành `3` nhóm mỗi nhóm `4` người:\n- **Nếu\
+      \ 3 nhóm có nhãn phân biệt** (ví dụ `Ca Sáng`, `Ca Chiều`, `Ca Tối`): mỗi cách chia 12 người vào 3 nhãn tương\
+      \ ứng hệ số đa thức `12! / (4! 4! 4!) = 34.650` cách.\n- **Nếu 3 nhóm KHÔNG phân biệt nhãn** (chỉ chia thành\
+      \ 3 tổ trực giống hệt vai trò): việc tráo đổi nhãn giữa 3 nhóm có cùng kích thước `4` tạo ra `3! = 6` cách\
+      \ gán nhãn cho **cùng một phân hoạch tập hợp**! Do đó số cách đúng chỉ là `34.650 / 3! = 5.775` cách.\n\n\
+      - **Phản ví dụ nhỏ (4 người `{A,B,C,D}` chia 2 nhóm 2 người):**\n  - *Có nhãn (Nhóm 1, Nhóm 2):* `C(4,2) =\
+      \ 6` cách: `({A,B},{C,D})` khác `({C,D},{A,B})`.\n  - *Không nhãn:* chỉ có `6 / 2! = 3` cách: `{ {A,B},{C,D}\
+      \ }`, `{ {A,C},{B,D} }`, `{ {A,D},{B,C} }`.\n\n### 2. Chương trình Java kiểm chứng độc lập\n\n```java\nimport\
+      \ java.util.*;\n\npublic class G7C0_LabeledVsUnlabeledPartitions {\n    static long factorial(int n) {\n \
+      \       long r = 1;\n        for (int i = 2; i <= n; i++) r *= i;\n        return r;\n    }\n\n    // Đếm\
+      \ phân hoạch có nhãn: n! / (k!^m) với n = m * k\n    static long countLabeledEqualPartitions(int n, int mGroups)\
+      \ {\n        int k = n / mGroups;\n        long denom = 1;\n        for (int i = 0; i < mGroups; i++) denom\
+      \ *= factorial(k);\n        return factorial(n) / denom;\n    }\n\n    // Đếm phân hoạch không nhãn: chia\
+      \ thêm cho mGroups! để khử đối xứng giữa các nhóm bằng nhau\n    static long countUnlabeledEqualPartitions(int\
+      \ n, int mGroups) {\n        return countLabeledEqualPartitions(n, mGroups) / factorial(mGroups);\n    }\n\
+      \n    static void verify(boolean cond, String msg) {\n        if (!cond) throw new AssertionError(msg);\n\
+      \    }\n\n    public static void main(String[] args) {\n        // Kiểm chứng bằng liệt kê vét cạn trên tập\
+      \ nhỏ 4 người chia 2 nhóm 2 người\n        List<String> people = List.of(\"A\", \"B\", \"C\", \"D\");\n  \
+      \      Set<List<Set<String>>> labeledEnumerated = new HashSet<>();\n        Set<Set<Set<String>>> unlabeledEnumerated\
+      \ = new HashSet<>();\n        for (int mask = 0; mask < 16; mask++) {\n            if (Integer.bitCount(mask)\
+      \ != 2) continue;\n            Set<String> g1 = new HashSet<>(), g2 = new HashSet<>();\n            for (int\
+      \ i = 0; i < 4; i++) ((mask & (1 << i)) != 0 ? g1 : g2).add(people.get(i));\n            labeledEnumerated.add(List.of(g1,\
+      \ g2));       // Có thứ tự/nhãn (Nhóm 1, Nhóm 2)\n            unlabeledEnumerated.add(Set.of(g1, g2));   \
+      \   // Không nhãn (tập các nhóm)\n        }\n        verify(labeledEnumerated.size() == countLabeledEqualPartitions(4,\
+      \ 2) && labeledEnumerated.size() == 6,\n                \"Phân hoạch có nhãn (4 chia 2x2) phải bằng 6\");\n\
+      \        verify(unlabeledEnumerated.size() == countUnlabeledEqualPartitions(4, 2) && unlabeledEnumerated.size()\
+      \ == 3,\n                \"Phân hoạch không nhãn (4 chia 2x2) phải bằng 3\");\n\n        // Kiểm chứng bài\
+      \ toán 12 kỹ sư chia 3 nhóm 4 người (dùng BigInteger hoặc công thức bước C)\n        long labeled12 = (12L\
+      \ * 11 * 10 * 9 / 24) * (8L * 7 * 6 * 5 / 24); // C(12,4)*C(8,4)*C(4,4)\n        long unlabeled12 = labeled12\
+      \ / 6;\n        verify(labeled12 == 34_650L && unlabeled12 == 5_775L,\n                \"12 kỹ sư chia 3 nhóm:\
+      \ có nhãn = 34650, không nhãn = 5775\");\n        System.out.println(\"G7C0_LabeledVsUnlabeledPartitions:\
+      \ All checks passed.\");\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và\
+      \ chạy:** `javac G7C0_LabeledVsUnlabeledPartitions.java && java G7C0_LabeledVsUnlabeledPartitions`\n- **Thực\
+      \ hành mở rộng:**\n  1. Tính trường hợp kích thước không đồng đều (ví dụ 12 người chia 3 nhóm kích thước `5,\
+      \ 4, 3`, rồi trường hợp `5, 5, 2`): tại sao với `5, 5, 2` chỉ chia cho `2!` thay vì `3!`?\n"
+    readmeRelated:
+      anchorList:
+      - counting-principles-007
+      - counting-principles-008
+      - counting-principles-013
+      - advanced-combinatorics-004
+      - advanced-combinatorics-005
+      - advanced-combinatorics-006
+      - models-and-practice-005
+  - index: 1
+    situation: Một bộ tạo mật khẩu dùng ba loại ký tự với giới hạn độ dài; đội kiểm toán phát hiện bảng tính đã
+      đếm cả những chuỗi không chứa ký tự bắt buộc trong tổng số khả năng.
+    resolve: 'Áp dụng nguyên lý bao hàm - loại trừ hoặc đếm phần bù: lấy tổng số chuỗi tạo từ cả 3 loại ký tự trừ
+      đi số chuỗi thiếu ít nhất một loại (`|A₁ ∪ A₂ ∪ A₃|`, trong đó `Aᵢ` là tập chuỗi thiếu loại ký tự thứ `i`),
+      tính theo công thức `Tổng - (|A₁| + |A₂| + |A₃|) + (|A₁∩A₂| + |A₂∩A₃| + |A₁∩A₃|) - |A₁∩A₂∩A₃|`. Áp dụng khi
+      đếm cấu hình phải chứa đồng thời nhiều tập điều kiện bắt buộc.'
+    knowledge: Đếm trực tiếp cấu hình chứa đủ mọi loại ký tự rất dễ đếm trùng vị trí; ngược lại, đếm phần bù kết
+      hợp nguyên lý bao hàm - loại trừ trên các tập vi phạm từng điều kiện cho kết quả chính xác không trùng lặp.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nGiả sử mật khẩu độ dài `L` dùng bảng chữ cái gồm 3 loại ký tự:\
+      \ Chữ hoa (`U`, cỡ `u`), Chữ thường (`L`, cỡ `l`), Chữ số (`D`, cỡ `d`), tổng kích thước `N = u + l + d`.\
+      \ Yêu cầu: *chứa ít nhất 1 ký tự của **cả 3 loại***.\n\n- **Lỗi đếm sai phổ biến:** Tính tổng `N^L`, hoặc\
+      \ chọn 3 vị trí cho 3 loại rồi nhân `N^(L-3)` — cách sau **đếm trùng nặng nề** các chuỗi có từ 2 ký tự cùng\
+      \ loại trở lên!\n- **Công thức chính xác bằng Đếm phần bù + Bao hàm–Loại trừ:**\n  Gọi `A₁` là tập chuỗi thiếu\
+      \ `U`, `A₂` thiếu `L`, `A₃` thiếu `D`.\n  Số chuỗi hợp lệ = `N^L - |A₁ ∪ A₂ ∪ A₃|`\n  `= N^L - ((l+d)^L +\
+      \ (u+d)^L + (u+l)^L) + (d^L + l^L + u^L) - 0`.\n- **Phản ví dụ nhỏ (`u=1, l=1, d=1, L=3`):** Có `3^3 = 27`\
+      \ chuỗi; số chuỗi chứa đủ cả 3 ký tự thực chất là `3! = 6`, nhưng đếm ngây thơ `3^3` báo `27` (hoặc `C(3,1)*C(2,1)*C(1,1)`\
+      \ chỉ đúng khi `L=3`, còn `L=4` thì công thức vị trí `4*3*2 * 3^1 = 72` vượt cả tổng `3^4 = 81` nếu tăng thêm!).\
+      \ Công thức bao hàm–loại trừ cho đúng `3^4 - 3·2^4 + 3·1^4 = 81 - 48 + 3 = 36`.\n\n### 2. Chương trình Java\
+      \ kiểm chứng độc lập\n\n```java\npublic class G7C1_PasswordInclusionExclusion {\n    static long pow(long\
+      \ base, int exp) {\n        long r = 1;\n        for (int i = 0; i < exp; i++) r *= base;\n        return\
+      \ r;\n    }\n\n    // Đếm chính xác bằng Phần bù + Bao hàm - Loại trừ\n    static long countValidPasswords(int\
+      \ u, int l, int d, int len) {\n        long total = pow(u + l + d, len);\n        long missOne = pow(l + d,\
+      \ len) + pow(u + d, len) + pow(u + l, len);\n        long missTwo = pow(d, len) + pow(l, len) + pow(u, len);\n\
+      \        return total - missOne + missTwo; // missThree = 0^len = 0 với len >= 1\n    }\n\n    // Đếm vét\
+      \ cạn trên tập nhỏ để kiểm chứng tuyệt đối\n    static long bruteForceValid(int u, int l, int d, int len)\
+      \ {\n        int n = u + l + d;\n        long totalStates = pow(n, len);\n        long valid = 0;\n      \
+      \  for (long state = 0; state < totalStates; state++) {\n            long cur = state;\n            boolean\
+      \ hasU = false, hasL = false, hasD = false;\n            for (int pos = 0; pos < len; pos++) {\n         \
+      \       int ch = (int) (cur % n);\n                cur /= n;\n                if (ch < u) hasU = true;\n \
+      \               else if (ch < u + l) hasL = true;\n                else hasD = true;\n            }\n    \
+      \        if (hasU && hasL && hasD) valid++;\n        }\n        return valid;\n    }\n\n    static void verify(boolean\
+      \ cond, String msg) {\n        if (!cond) throw new AssertionError(msg);\n    }\n\n    public static void\
+      \ main(String[] args) {\n        // Phản ví dụ L=3, mỗi loại 1 ký tự: tổng N^L = 27 nhưng hợp lệ chỉ có 6\n\
+      \        verify(countValidPasswords(1, 1, 1, 3) == 6 && bruteForceValid(1, 1, 1, 3) == 6,\n              \
+      \  \"L=3, (1,1,1) phải có đúng 6 chuỗi hợp lệ\");\n\n        // Kiểm chứng cho nhiều kích thước bảng chữ cái\
+      \ và độ dài len = 1..5\n        for (int len = 1; len <= 5; len++) {\n            long ie = countValidPasswords(2,\
+      \ 2, 1, len);\n            long bf = bruteForceValid(2, 2, 1, len);\n            verify(ie == bf, \"Bao hàm-loại\
+      \ trừ lệch vét cạn tại len=\" + len);\n        }\n        verify(countValidPasswords(1, 1, 1, 4) == 36, \"\
+      L=4, (1,1,1) phải bằng 36\");\n        System.out.println(\"G7C1_PasswordInclusionExclusion: All checks passed.\"\
+      );\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và chạy:** `javac G7C1_PasswordInclusionExclusion.java\
+      \ && java G7C1_PasswordInclusionExclusion`\n- **Thực hành mở rộng:**\n  1. Mở rộng thành **4 loại ký tự**\
+      \ (thêm ký tự đặc biệt `S`) với độ dài `8` dùng `BigInteger` để tránh tràn `long`, và tính tỷ lệ phần trăm\
+      \ mật khẩu ngẫu nhiên bị loại bỏ vì thiếu ít nhất một loại.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-005
+      - sets-003
+      - sets-011
+      - cardinality-and-infinity-001
+      - counting-principles-001
+      - counting-principles-002
+      - counting-principles-004
+      - advanced-combinatorics-001
+      - models-and-practice-005
+  - index: 2
+    situation: Nhóm tổ chức lịch phỏng vấn muốn đặt mỗi ứng viên vào một ca và mỗi ca có giới hạn sức chứa; cách
+      đếm số phân bổ bỏ qua ràng buộc và đánh giá thấp nguy cơ thiếu slot.
+    resolve: 'Mô hình hóa ràng buộc sức chứa vào bài toán đếm hoặc ghép cặp: tính số phân bổ hợp lệ theo tổ hợp
+      có giới hạn (tích các hệ số chọn ứng viên vào từng ca thỏa tổng bằng số ứng viên và mỗi ca `≤ sức_chứa_i`,
+      hoặc dùng hàm sinh / quy hoạch động đếm số nghiệm nguyên có cận trên `x₁ + ... + xₖ = N` với `0 ≤ xᵢ ≤ cᵢ`),
+      đồng thời kiểm tra điều kiện cần `N ≤ ∑cᵢ` trước khi xếp lịch. Áp dụng cho bài toán lập lịch có hạn mức.'
+    knowledge: Khi bỏ qua cận trên của từng ca, bài toán chia kẹo Euler đếm cả các phân bổ nhồi vượt quá sức chứa
+      một ca, làm sai lệch số phương án khả thi thực tế và che khuất nguy cơ quá tải cục bộ.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nKhi xếp `N` ứng viên vào `k` ca phỏng vấn với sức chứa tối đa\
+      \ từng ca là `c₁, c₂, ..., cₖ`:\n- **Điều kiện cần khả thi:** `N ≤ ∑ cᵢ` (nguyên lý chuồng bồ câu).\n- **Lỗi\
+      \ khi đếm không ràng buộc sức chứa:** Công thức chia kẹo Euler `C(N + k - 1, k - 1)` đếm số nghiệm nguyên\
+      \ không âm của `x₁ + ... + xₖ = N`, **cho phép một ca nhận tới `N` ứng viên** dù sức chứa thực chỉ là `cᵢ\
+      \ < N`! Điều này làm phồng giả tạo số phương án khả thi và che lấp nguy cơ không đủ slot.\n- **Phản ví dụ:**\
+      \ `N = 4` ứng viên, `k = 2` ca, mỗi ca sức chứa `c₁ = 2, c₂ = 2` (hoặc `c₁ = 1, c₂ = 2`). Nếu bỏ qua cận trên:\
+      \ công thức Euler báo `C(4 + 2 - 1, 1) = 5` cách (`(0,4),(1,3),(2,2),(3,1),(4,0)`). Thực tế với `c₁=c₂=2`,\
+      \ chỉ có **đúng 1 phân bổ số lượng `(2, 2)`** hợp lệ; còn với `c₁=1, c₂=2` (`1 + 2 = 3 < 4`), số cách hợp\
+      \ lệ là **`0`**!\n\n### 2. Chương trình Java kiểm chứng độc lập\n\n```java\nimport java.util.Arrays;\n\npublic\
+      \ class G7C2_BoundedSlotScheduling {\n    // Sai: đếm phân bổ theo số lượng (x1 + ... + xk = N) bỏ qua cận\
+      \ trên ci\n    static long unboundedCompositionCount(int n, int k) {\n        // C(n + k - 1, k - 1)\n   \
+      \     long res = 1;\n        for (int i = 1; i <= k - 1; i++) res = res * (n + i) / i;\n        return res;\n\
+      \    }\n\n    // Đúng: Quy hoạch động đếm số nghiệm 0 <= xi <= ci sao cho ∑ xi == N\n    static long boundedCompositionCount(int\
+      \ n, int[] capacities) {\n        int totalCap = Arrays.stream(capacities).sum();\n        if (n > totalCap)\
+      \ return 0; // Điều kiện cần chuồng bồ câu!\n        long[] dp = new long[n + 1];\n        dp[0] = 1;\n  \
+      \      for (int cap : capacities) {\n            long[] next = new long[n + 1];\n            for (int sum\
+      \ = 0; sum <= n; sum++) {\n                if (dp[sum] == 0) continue;\n                for (int take = 0;\
+      \ take <= cap && sum + take <= n; take++) {\n                    next[sum + take] += dp[sum];\n          \
+      \      }\n            }\n            dp = next;\n        }\n        return dp[n];\n    }\n\n    static void\
+      \ verify(boolean cond, String msg) {\n        if (!cond) throw new AssertionError(msg);\n    }\n\n    public\
+      \ static void main(String[] args) {\n        // Phản ví dụ 1: 4 ứng viên, 2 ca sức chứa [2, 2]\n        verify(unboundedCompositionCount(4,\
+      \ 2) == 5, \"Euler không cận đếm cả (0,4),(1,3),(3,1),(4,0)\");\n        verify(boundedCompositionCount(4,\
+      \ new int[]{2, 2}) == 1, \"Có cận [2,2] chỉ có đúng 1 cách (2,2)\");\n\n        // Phản ví dụ 2: tổng sức\
+      \ chứa thiếu (1 + 2 = 3 < 4) -> 0 cách!\n        verify(boundedCompositionCount(4, new int[]{1, 2}) == 0,\
+      \ \"Thiếu tổng slot phải trả về 0\");\n\n        // Kiểm chứng ca rộng [3, 3, 3] với N = 4 -> khớp công thức\
+      \ bao hàm-loại trừ: C(6,2) - 3*C(2,2) = 15 - 3 = 12\n        verify(boundedCompositionCount(4, new int[]{3,\
+      \ 3, 3}) == 12, \"N=4 vào 3 ca max 3 phải bằng 12\");\n        System.out.println(\"G7C2_BoundedSlotScheduling:\
+      \ All checks passed.\");\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và\
+      \ chạy:** `javac G7C2_BoundedSlotScheduling.java && java G7C2_BoundedSlotScheduling`\n- **Thực hành mở rộng:**\n\
+      \  1. Mở rộng từ bài toán đếm số lượng sang **đếm số cách phân bổ 4 ứng viên phân biệt** vào 2 ca có sức chứa\
+      \ `[2, 2]` (kết quả: `C(4,2) = 6`), rồi kiểm tra với `[3, 3]` (`C(4,1)+C(4,2)+C(4,3) = 14`).\n"
+    readmeRelated:
+      anchorList:
+      - cardinality-and-infinity-008
+      - counting-principles-006
+      - counting-principles-010
+      - counting-principles-011
+      - advanced-combinatorics-001
+      - advanced-combinatorics-004
+      - generating-functions-008
+      - models-and-practice-001
+      - models-and-practice-005
+  - index: 3
+    situation: Trong mạng nội bộ, nhóm hạ tầng cần kiểm tra có đường đi giữa các thiết bị ở nhiều vùng; biểu diễn
+      đồ thị được chọn làm mọi cặp nút có vẻ liên thông dù nhiều cạnh bị chặn theo hướng.
+    resolve: Thay mô hình đồ thị vô hướng bằng đồ thị có hướng (directed graph), trong đó mỗi cạnh có hướng `(u,
+      v)` biểu diễn kết nối cho phép đi từ `u` sang `v` theo đúng quy tắc tường lửa/định tuyến; kiểm tra liên thông
+      giữa hai thiết bị bằng thuật toán tìm đường đi có hướng (BFS/DFS từ `u` xem có tới được `v` hay không) và
+      đánh giá thành phần liên thông mạnh (SCC) nếu cần liên thông hai chiều.
+    knowledge: Trên đồ thị vô hướng, sự tồn tại cạnh giữa `u` và `v` mặc định cho phép đi cả hai chiều; còn trên
+      đồ thị có hướng, có đường đi từ `u` đến `v` không suy ra có đường đi từ `v` đến `u`, nên mô hình hóa sai hướng
+      cạnh sẽ tạo kết nối ảo không tồn tại trên thực tế.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nTrên **đồ thị vô hướng**, cạnh `{u, v}` ngầm định đi được cả hai\
+      \ chiều `u ↔ v`. Ngược lại, trong mạng có tường lửa/định tuyến một chiều, mỗi kết nối là cạnh **có hướng `u\
+      \ → v`** trong **đồ thị có hướng (Directed Graph)**.\n\n- **Phản ví dụ:** Tường lửa cho phép `Web -> App`\
+      \ và `App -> DB`, nhưng **chặn chiều ngược lại** (`DB -x-> Web`). Nếu biểu diễn bằng đồ thị vô hướng, thuật\
+      \ toán tìm đường kết luận `Web` và `DB` liên thông hai chiều (nên báo sai rằng `DB` có thể khởi tạo kết nối\
+      \ ra `Web`), che lấp lỗi cấu hình hoặc rủi ro kết nối ảo!\n- **Giải pháp:** Dùng danh sách kề có hướng `adj.get(u)`\
+      \ chỉ chứa đích đến `v`; kiểm tra khả năng đi từ `u` đến `v` bằng BFS/DFS có hướng, và dùng thành phần liên\
+      \ thông mạnh (**SCC — Kosaraju/Tarjan**) khi cần nhóm các thiết bị thông nhau hai chiều.\n\n### 2. Chương\
+      \ trình Java kiểm chứng độc lập\n\n```java\nimport java.util.*;\n\npublic class G7C3_DirectedNetworkReachability\
+      \ {\n    static boolean canReachDirected(Map<String, List<String>> adj, String src, String dst) {\n      \
+      \  Set<String> visited = new HashSet<>();\n        Deque<String> queue = new ArrayDeque<>();\n        queue.add(src);\n\
+      \        visited.add(src);\n        while (!queue.isEmpty()) {\n            String cur = queue.poll();\n \
+      \           if (cur.equals(dst)) return true;\n            for (String next : adj.getOrDefault(cur, List.of()))\
+      \ {\n                if (visited.add(next)) queue.add(next);\n            }\n        }\n        return false;\n\
+      \    }\n\n    static Map<String, List<String>> toUndirected(Map<String, List<String>> directed) {\n      \
+      \  Map<String, List<String>> undir = new HashMap<>();\n        directed.forEach((u, vs) -> vs.forEach(v ->\
+      \ {\n            undir.computeIfAbsent(u, k -> new ArrayList<>()).add(v);\n            undir.computeIfAbsent(v,\
+      \ k -> new ArrayList<>()).add(u);\n        }));\n        return undir;\n    }\n\n    static void verify(boolean\
+      \ cond, String msg) {\n        if (!cond) throw new AssertionError(msg);\n    }\n\n    public static void\
+      \ main(String[] args) {\n        Map<String, List<String>> firewallGraph = Map.of(\n                \"Web\"\
+      , List.of(\"App\"),\n                \"App\", List.of(\"DB\"),\n                \"DB\", List.of() // Chặn\
+      \ chiều ra từ DB!\n        );\n\n        // Đồ thị vô hướng tạo kết nối ảo DB -> Web!\n        Map<String,\
+      \ List<String>> buggyUndirected = toUndirected(firewallGraph);\n        verify(canReachDirected(buggyUndirected,\
+      \ \"DB\", \"Web\"), \"Vô hướng tạo đường đi ảo DB -> Web!\");\n\n        // Đồ thị có hướng phản ánh đúng\
+      \ chiều tường lửa\n        verify(canReachDirected(firewallGraph, \"Web\", \"DB\"), \"Web -> App -> DB phải\
+      \ đi được\");\n        verify(!canReachDirected(firewallGraph, \"DB\", \"Web\"), \"DB -> Web phải bị chặn\"\
+      );\n        verify(!canReachDirected(firewallGraph, \"DB\", \"App\"), \"DB -> App phải bị chặn\");\n     \
+      \   System.out.println(\"G7C3_DirectedNetworkReachability: All checks passed.\");\n    }\n}\n```\n\n### 3.\
+      \ Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và chạy:** `javac G7C3_DirectedNetworkReachability.java\
+      \ && java G7C3_DirectedNetworkReachability`\n- **Thực hành mở rộng:**\n  1. Thêm cạnh `DB -> LogCollector`\
+      \ và `LogCollector -> Web` để tạo một chu trình, sau đó kiểm tra nhóm `{Web, App, DB, LogCollector}` lúc này\
+      \ tạo thành một thành phần liên thông mạnh (SCC) thật sự.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-005
+      - relations-012
+      - relations-010
+      - graph-theory-001
+      - graph-theory-002
+      - graph-theory-008
+      - graph-theory-014
+      - paths-and-networks-001
+      - paths-and-networks-002
+      - models-and-practice-002
+  - index: 4
+    situation: Hệ thống lên lộ trình giao hàng tìm đường đi có tổng chi phí thấp nhất; đội lập trình giả định mọi
+      cạnh đều có chi phí không âm trong khi dữ liệu khuyến mãi tạo cạnh mang trọng số âm.
+    resolve: 'Kiểm tra điều kiện trọng số cạnh trước khi chọn thuật toán tìm đường: không dùng thuật toán Dijkstra
+      (vốn giả định cạnh không âm) khi có trọng số âm từ mã khuyến mãi; thay bằng thuật toán Bellman-Ford (hoặc
+      SPFA) để tính đúng đường đi ngắn nhất và phát hiện chu trình âm (negative cycle — nơi đi vòng lặp làm chi
+      phí giảm vô hạn để ngăn khai thác lỗ hổng khuyến mãi). Áp dụng cho hệ thống định tuyến và tối ưu chi phí.'
+    knowledge: Thuật toán Dijkstra tham lam chốt vĩnh viễn khoảng cách nhỏ nhất tại mỗi đỉnh dựa trên bất biến mọi
+      cạnh đi ra đều `≥ 0`, bảo đảm đường đi không thể ngắn hơn khi mở rộng thêm. Khi có cạnh âm, bất biến này sụp
+      đổ làm Dijkstra cho kết quả sai, còn chu trình tổng âm làm bài toán đường đi ngắn nhất không có nghiệm hữu
+      hạn.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nThuật toán **Dijkstra** tham lam chốt vĩnh viễn khoảng cách `dist[u]`\
+      \ khi lấy `u` ra khỏi min-heap dựa trên bất biến: *mọi cạnh còn lại đều có trọng số `w ≥ 0` nên không có đường\
+      \ vòng nào sau đó có thể làm `dist[u]` ngắn hơn nữa*.\n\n- **Phản ví dụ đánh sập Dijkstra:** Xét 3 đỉnh `S,\
+      \ A, B` với cạnh `S -> A (w = 2)`, `S -> B (w = 5)`, và cạnh khuyến mãi âm `B -> A (w = -10)`:\n  1. Dijkstra\
+      \ rút `A` ra đầu tiên (`dist[A] = 2`) và **chốt vĩnh viễn `A = 2`**. Thực tế đường `S -> B -> A` chỉ tốn `5\
+      \ + (-10) = -5`!\n- **Giải pháp:** Dùng **Bellman-Ford** (`|V| - 1` vòng relax toàn bộ cạnh) để tính đúng\
+      \ khoảng cách khi có trọng số âm, và chạy thêm vòng thứ `|V|` để phát hiện **chu trình tổng âm (negative cycle)**\
+      \ — dấu hiệu lỗ hổng khuyến mãi cho phép giảm chi phí xuống `-∞`.\n\n### 2. Chương trình Java kiểm chứng độc\
+      \ lập\n\n```java\nimport java.util.*;\n\npublic class G7C4_NegativeEdgeBellmanFord {\n    record Edge(int\
+      \ u, int v, int w) {}\n\n    // Dijkstra (chỉ hợp lệ khi w >= 0): chốt sớm dist[u] khi pop khỏi PriorityQueue\n\
+      \    static int[] dijkstra(int n, List<Edge> edges, int src) {\n        List<List<Edge>> adj = new ArrayList<>();\n\
+      \        for (int i = 0; i < n; i++) adj.add(new ArrayList<>());\n        for (Edge e : edges) adj.get(e.u()).add(e);\n\
+      \        int[] dist = new int[n];\n        Arrays.fill(dist, Integer.MAX_VALUE / 4);\n        boolean[] finalized\
+      \ = new boolean[n];\n        dist[src] = 0;\n        PriorityQueue<int[]> pq = new PriorityQueue<>(Comparator.comparingInt(a\
+      \ -> a[0]));\n        pq.add(new int[]{0, src});\n        while (!pq.isEmpty()) {\n            int u = pq.poll()[1];\n\
+      \            if (finalized[u]) continue;\n            finalized[u] = true;\n            for (Edge e : adj.get(u))\
+      \ {\n                if (!finalized[e.v()] && dist[u] + e.w() < dist[e.v()]) {\n                    dist[e.v()]\
+      \ = dist[u] + e.w();\n                    pq.add(new int[]{dist[e.v()], e.v()});\n                }\n    \
+      \        }\n        }\n        return dist;\n    }\n\n    // Bellman-Ford: xử lý cạnh âm và phát hiện negative\
+      \ cycle (trả về null nếu có chu trình âm)\n    static int[] bellmanFord(int n, List<Edge> edges, int src)\
+      \ {\n        int[] dist = new int[n];\n        Arrays.fill(dist, Integer.MAX_VALUE / 4);\n        dist[src]\
+      \ = 0;\n        for (int iter = 0; iter < n - 1; iter++) {\n            for (Edge e : edges) {\n         \
+      \       if (dist[e.u()] < Integer.MAX_VALUE / 8 && dist[e.u()] + e.w() < dist[e.v()]) {\n                \
+      \    dist[e.v()] = dist[e.u()] + e.w();\n                }\n            }\n        }\n        for (Edge e\
+      \ : edges) {\n            if (dist[e.u()] < Integer.MAX_VALUE / 8 && dist[e.u()] + e.w() < dist[e.v()]) {\n\
+      \                return null; // Phát hiện chu trình âm!\n            }\n        }\n        return dist;\n\
+      \    }\n\n    static void verify(boolean cond, String msg) {\n        if (!cond) throw new AssertionError(msg);\n\
+      \    }\n\n    public static void main(String[] args) {\n        // Đồ thị phản ví dụ: 0=S, 1=A, 2=B\n    \
+      \    List<Edge> promoGraph = List.of(new Edge(0, 1, 2), new Edge(0, 2, 5), new Edge(2, 1, -10));\n       \
+      \ int[] dDist = dijkstra(3, promoGraph, 0);\n        int[] bfDist = bellmanFord(3, promoGraph, 0);\n\n   \
+      \     verify(dDist[1] == 2, \"Dijkstra chốt sai dist[A] = 2!\");\n        verify(bfDist != null && bfDist[1]\
+      \ == -5, \"Bellman-Ford tính đúng dist[A] = -5 qua S->B->A\");\n\n        // Phát hiện chu trình âm (khai\
+      \ thác mã khuyến mãi lặp vô hạn): 1 -> 2 (-3), 2 -> 1 (+1)\n        List<Edge> exploitGraph = List.of(new\
+      \ Edge(0, 1, 4), new Edge(1, 2, -3), new Edge(2, 1, 1));\n        verify(bellmanFord(3, exploitGraph, 0) ==\
+      \ null, \"Bellman-Ford phải phát hiện chu trình âm\");\n        System.out.println(\"G7C4_NegativeEdgeBellmanFord:\
+      \ All checks passed.\");\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và\
+      \ chạy:** `javac G7C4_NegativeEdgeBellmanFord.java && java G7C4_NegativeEdgeBellmanFord`\n- **Thực hành mở\
+      \ rộng:**\n  1. Thêm kiểm tra tiền điều kiện ở API định tuyến: nếu đồ thị có bất kỳ cạnh `w < 0` nào thì tự\
+      \ động chặn dùng Dijkstra và chuyển sang Bellman-Ford (hoặc từ chối mã khuyến mãi tạo chu trình âm).\n"
+    readmeRelated:
+      anchorList:
+      - graph-theory-002
+      - graph-theory-014
+      - paths-and-networks-001
+      - paths-and-networks-002
+- groupID: 8
+  groupName: Phân tích tăng trưởng và độ phức tạp thuật toán
+  cases:
+  - index: 0
+    situation: Một đội đo độ phức tạp thuật toán tra cứu bằng dữ liệu n từ vài chục đến vài trăm; họ kết luận thời
+      gian là hằng số dù thiết kế có một vòng lặp tỷ lệ với n.
+    resolve: Phân tích tiệm cận theo cấu trúc vòng lặp (đếm số phép toán cơ bản theo `n`, cho thấy chi phí là `c₁·n
+      + c₀` thuộc `Θ(n)`), đồng thời mở rộng thử nghiệm lên các kích thước `n` lớn hơn nhiều bậc (hàng chục nghìn
+      đến hàng triệu) để tách bạch chi phí cố định (overhead khởi tạo) khỏi tốc độ tăng tuyến tính theo `n`. Áp
+      dụng khi đánh giá khả năng mở rộng của thuật toán.
+    knowledge: Độ phức tạp tiệm cận (Big-O / Big-Theta) mô tả hành vi tăng trưởng khi `n → ∞`. Ở miền `n` nhỏ, hằng
+      số chi phí khởi tạo `c₀` có thể lấn át số hạng `c₁·n`, khiến đường cong đo thực tế trông phẳng như `O(1)`
+      dù độ phức tạp thực sự là `Θ(n)`.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nĐộ phức tạp tiệm cận (`O(1)` vs `Θ(n)`) mô tả **tốc độ tăng trưởng\
+      \ chi phí khi `n → ∞`**, không phải thời gian tuyệt đối tại một vài giá trị `n` nhỏ.\n\n- **Nguyên nhân lỗi:**\
+      \ Khi `n ∈ [10, 200]`, một vòng lặp tuyến tính thực hiện `n` phép so sánh đơn giản chỉ mất vài trăm nanoseconds,\
+      \ trong khi **hằng số khởi tạo `c₀`** (tạo list, gọi hàm, đo timer) lớn gấp hàng trăm lần `c₁ · n`. Kết quả\
+      \ đo thực tế tại `n = 10` và `n = 200` trông gần như bằng nhau (~`O(1)` ảo).\n- **Phản ví dụ khi tăng quy\
+      \ mô:** Khi đẩy `n` lên `10_000` và `1_000_000`, số phép toán cơ bản tăng chính xác tỷ lệ `100` lần (`Θ(n)`),\
+      \ làm vỡ giả định `O(1)`.\n\n### 2. Chương trình Java kiểm chứng độc lập\n\n```java\npublic class G8C0_AsymptoticVsSmallN\
+      \ {\n    static long opsCounter;\n\n    static int linearSearchWithOverhead(int[] arr, int target, int setupCostUnits)\
+      \ {\n        opsCounter = setupCostUnits; // Chi phí cố định c0 (khởi tạo/cấp phát)\n        for (int i =\
+      \ 0; i < arr.length; i++) {\n            opsCounter++; // Chi phí c1 * n\n            if (arr[i] == target)\
+      \ return i;\n        }\n        return -1;\n    }\n\n    static void verify(boolean cond, String msg) {\n\
+      \        if (!cond) throw new AssertionError(msg);\n    }\n\n    public static void main(String[] args) {\n\
+      \        int setupCost = 50_000; // Hằng số c0 lớn che khuất biến thiên ở n nhỏ!\n\n        linearSearchWithOverhead(new\
+      \ int[20], -1, setupCost);\n        long costN20 = opsCounter;   // 50_020\n        linearSearchWithOverhead(new\
+      \ int[200], -1, setupCost);\n        long costN200 = opsCounter;  // 50_200 -> tăng 10x input nhưng chi phí\
+      \ chỉ tăng 1.0036x (tưởng nhầm O(1)!)\n        double smallRatio = (double) costN200 / costN20;\n        verify(smallRatio\
+      \ < 1.01, \"Ở miền n nhỏ, hằng số c0 làm tỷ lệ gần 1.0 (ảo giác O(1))\");\n\n        // Mở rộng quy mô lên\
+      \ n = 200_000 và n = 2_000_000 -> lộ rõ tăng trưởng Θ(n)\n        linearSearchWithOverhead(new int[200_000],\
+      \ -1, setupCost);\n        long cost200k = opsCounter;    // 250_000\n        linearSearchWithOverhead(new\
+      \ int[2_000_000], -1, setupCost);\n        long cost2m = opsCounter;      // 2_050_000\n        double largeRatio\
+      \ = (double) cost2m / cost200k;\n        verify(largeRatio > 8.0, \"Khi n lớn, tỷ lệ tăng trưởng tiệm cận\
+      \ 10x xác nhận Θ(n)\");\n        System.out.println(\"G8C0_AsymptoticVsSmallN: All checks passed.\");\n  \
+      \  }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và chạy:** `javac G8C0_AsymptoticVsSmallN.java\
+      \ && java G8C0_AsymptoticVsSmallN`\n- **Thực hành mở rộng:**\n  1. Thử thêm trường hợp tra cứu `HashMap.get()`\
+      \ thật (`Θ(1)` trung bình) qua các mốc `n = 20, 200, 200_000, 2_000_000` và so sánh số bước duyệt bucket trung\
+      \ bình để thấy sự khác biệt rõ rệt với `Θ(n)`.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-001
+      - mathematical-foundations-overview-005
+      - function-growth-011
+      - function-growth-003
+      - function-growth-008
+      - function-growth-010
+      - models-and-practice-001
+      - models-and-practice-006
+  - index: 1
+    situation: 'Hệ thống phân tích log có hai cách triển khai: một cách chạy hai vòng lặp lồng nhau, một cách dùng
+      bảng băm; kết quả benchmark nhỏ đảo chiều vì overhead tạo cấu trúc dữ liệu.'
+    resolve: 'Phân định ngưỡng chuyển giao (crossover point) bằng cách đo benchmark trên dải kích thước đầu vào
+      từ nhỏ đến lớn: giữ bảng băm (`O(n)` trung bình) làm phương án mặc định khi log lớn, và chỉ dùng giải thuật
+      đơn giản (`O(n²)`) nếu dữ liệu đầu vào bị chặn cứng dưới ngưỡng cắt hoặc tránh cấp phát bảng băm mới liên
+      tục bằng tái sử dụng cấu trúc. Áp dụng khi tối ưu hiệu năng thực tế dựa trên độ phức tạp tiệm cận.'
+    knowledge: Ký hiệu tiệm cận `O(n)` vs. `O(n²)` bỏ qua hằng số nhân và các số hạng bậc thấp (`c·n + b`). Với
+      `n` rất nhỏ, chi phí cấp phát và băm của bảng băm (`c` lớn) có thể chậm hơn hai vòng lặp đơn giản (`c'` rất
+      nhỏ), nhưng khi `n` vượt qua điểm giao, tăng trưởng bậc hai luôn tụt hậu xa.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nKý hiệu tiệm cận `O(n)` và `O(n²)` bỏ qua **hằng số nhân `c` và\
+      \ `c'`**:\n- **Thuật toán 1 (`O(n²)` hai vòng lặp lồng nhau trên mảng):** chi phí xấp xỉ `c' · n²` với hằng\
+      \ số `c'` cực nhỏ (chỉ so sánh trên mảng liên tiếp, thân thiện CPU cache, zero allocation).\n- **Thuật toán\
+      \ 2 (`O(n)` dùng `HashSet`/`HashMap`):** chi phí xấp xỉ `c · n + C_alloc` với `c` và `C_alloc` lớn hơn nhiều\
+      \ (cấp phát mảng bucket, tính `hashCode`, boxing `Integer`).\n\n- **Điểm giao (Crossover point):** Với `n`\
+      \ nhỏ hơn điểm giao `n*` (ví dụ `n = 15`), `c' · n² < c · n + C_alloc` nên `O(n²)` thắng. Khi `n > n*` (ví\
+      \ dụ `n = 2.000`), `n²` bùng nổ và `O(n)` vượt xa.\n\n### 2. Chương trình Java kiểm chứng độc lập\n\n```java\n\
+      import java.util.*;\n\npublic class G8C1_CrossoverPointAnalysis {\n    // Đếm chi phí thực tế (trọng số: so\
+      \ sánh mảng = 1 đơn vị, cấp phát/hash bucket = 20 đơn vị)\n    static long nestedLoopOps; \n    static long\
+      \ hashOps;\n\n    static boolean hasDuplicateQuadratic(int[] a) {\n        nestedLoopOps = 0;\n        for\
+      \ (int i = 0; i < a.length; i++) {\n            for (int j = i + 1; j < a.length; j++) {\n               \
+      \ nestedLoopOps++; // Rất rẻ: so sánh int trên L1 cache\n                if (a[i] == a[j]) return true;\n\
+      \            }\n        }\n        return false;\n    }\n\n    static boolean hasDuplicateHash(int[] a) {\n\
+      \        final int ALLOC_OVERHEAD = 150;\n        final int HASH_OP_WEIGHT = 15;\n        hashOps = ALLOC_OVERHEAD;\
+      \ // Chi phí cấp phát HashSet ban đầu\n        Set<Integer> seen = new HashSet<>(a.length * 2);\n        for\
+      \ (int x : a) {\n            hashOps += HASH_OP_WEIGHT; // Boxing + hash + bucket lookup\n            if (!seen.add(x))\
+      \ return true;\n        }\n        return false;\n    }\n\n    static int[] uniqueArray(int n) {\n       \
+      \ int[] a = new int[n];\n        for (int i = 0; i < n; i++) a[i] = i;\n        return a;\n    }\n\n    static\
+      \ void verify(boolean cond, String msg) {\n        if (!cond) throw new AssertionError(msg);\n    }\n\n  \
+      \  public static void main(String[] args) {\n        // Tại n nhỏ (n = 10): O(n^2) chỉ tốn 45 đơn vị < HashSet\
+      \ 300 đơn vị!\n        int[] small = uniqueArray(10);\n        hasDuplicateQuadratic(small);\n        hasDuplicateHash(small);\n\
+      \        verify(nestedLoopOps < hashOps, \"Tại n=10 nhỏ dưới điểm giao, O(n^2) ít chi phí hơn HashSet\");\n\
+      \n        // Tại n lớn (n = 1000): O(n^2) tốn 499_500 >> HashSet 15_150!\n        int[] large = uniqueArray(1000);\n\
+      \        hasDuplicateQuadratic(large);\n        hasDuplicateHash(large);\n        verify(hashOps * 30 < nestedLoopOps,\
+      \ \"Vượt điểm giao tại n=1000, O(n) thắng áp đảo\");\n        System.out.println(\"G8C1_CrossoverPointAnalysis:\
+      \ All checks passed.\");\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và\
+      \ chạy:** `javac G8C1_CrossoverPointAnalysis.java && java G8C1_CrossoverPointAnalysis`\n- **Thực hành mở rộng:**\n\
+      \  1. Viết vòng lặp tìm chính xác điểm giao `n*` trên mô hình chi phí trên (`n(n-1)/2 >= 150 + 15n`) và cài\
+      \ đặt **thuật toán lai (hybrid)**: dùng hai vòng lặp khi `n <= n*`, chuyển sang `HashSet` khi `n > n*`.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-001
+      - mathematical-foundations-overview-007
+      - function-growth-003
+      - function-growth-004
+      - function-growth-008
+      - function-growth-010
+  - index: 2
+    situation: Nhóm tối ưu thuật toán truy vấn khi số người dùng tăng gấp mười; báo cáo chỉ so sánh thời gian với
+      một hằng số và bỏ qua cách tốc độ tăng phụ thuộc kích thước đầu vào.
+    resolve: Thay cách so sánh bằng tỷ lệ thời gian trên một mốc cố định sang biểu diễn hàm tốc độ tăng trưởng theo
+      kích thước đầu vào `n` (ví dụ chứng minh thuật toán hiện tại có chi phí `O(n²)` nên `n` tăng 10 lần khiến
+      thời gian tăng ~100 lần, còn thuật toán tối ưu `O(n log n)` chỉ tăng ~10–13 lần), kết hợp đo thực nghiệm tại
+      nhiều mốc `n` tăng theo cấp số nhân. Áp dụng khi lập báo cáo đánh giá khả năng chịu tải quy mô lớn.
+    knowledge: Đặc trưng cốt lõi của phân tích độ phức tạp là tốc độ tăng tương đối khi quy mô `n` nhân lên (scaling
+      factor), không phải giá trị tuyệt đối tại một điểm `n` đơn lẻ; một hằng số cải thiện tốc độ cố định không
+      thay đổi được bậc tăng trưởng khi `n` tăng gấp 10 hay 100 lần.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nKhi đánh giá khả năng mở rộng (scalability) lúc `n` tăng gấp `10`\
+      \ lần (`n -> 10n`), sai lầm phổ biến là chỉ tối ưu một hằng số (ví dụ giúp chạy nhanh gấp `2x` tại `n = 1.000`)\
+      \ và nghĩ thế là đủ.\n\n- **Scaling Factor theo bậc tăng trưởng khi `n` tăng `10x`:**\n  - **`O(n²)`:** thời\
+      \ gian tăng **`10² = 100x`**! Dù tối ưu hằng số nhanh hơn 2 lần thì khi `n` tăng 10 lần, thời gian vẫn tăng\
+      \ `50x`.\n  - **`O(n log n)`:** thời gian tăng khoảng **`10 · (log₂(10n) / log₂(n)) ≈ 12x – 14x`**.\n  - **`O(n)`:**\
+      \ thời gian tăng đúng **`10x`**.\n- **Phản ví dụ:** Với `n = 1.000`, thuật toán `O(n²)` tối ưu hằng số mất\
+      \ `5 ms` còn `O(n log n)` mất `10 ms` (tưởng `O(n²)` nhanh hơn!). Nhưng khi người dùng tăng gấp `100` lần\
+      \ (`n = 100.000`), `O(n²)` vọt lên `5 * 100² = 50.000 ms` (`50 giây`!) trong khi `O(n log n)` chỉ tốn khoảng\
+      \ `1.6 giây`.\n\n### 2. Chương trình Java kiểm chứng độc lập\n\n```java\npublic class G8C2_GrowthScalingFactor\
+      \ {\n    // Chi phí mô phỏng: O(n^2) với hằng số nhỏ vs O(n log n) với hằng số lớn hơn\n    static double\
+      \ quadraticCost(int n) {\n        return 0.005 * n * n; // Tại n=1000: 5_000\n    }\n\n    static double nLogNCost(int\
+      \ n) {\n        double log2n = Math.log(n) / Math.log(2);\n        return 1.0 * n * log2n; // Tại n=1000:\
+      \ ~9_965\n    }\n\n    static void verify(boolean cond, String msg) {\n        if (!cond) throw new AssertionError(msg);\n\
+      \    }\n\n    public static void main(String[] args) {\n        int nBase = 1_000;\n        // Tại nBase=1000,\
+      \ O(n^2) có vẻ nhanh hơn gần gấp đôi!\n        verify(quadraticCost(nBase) < nLogNCost(nBase), \"Tại n nhỏ,\
+      \ O(n^2) có hằng số nhỏ thắng\");\n\n        // Khi n tăng 10x -> 10_000: hệ số tăng trưởng của O(n^2) là\
+      \ 100x, của O(n log n) ~ 13.3x\n        int n10x = 10 * nBase;\n        double quadFactor = quadraticCost(n10x)\
+      \ / quadraticCost(nBase);\n        double nlognFactor = nLogNCost(n10x) / nLogNCost(nBase);\n        verify(Math.abs(quadFactor\
+      \ - 100.0) < 1e-6, \"O(n^2) phải tăng đúng 100x khi n tăng 10x\");\n        verify(nlognFactor < 14.0, \"\
+      O(n log n) chỉ tăng ~13.3x khi n tăng 10x\");\n\n        // Khi n tăng 100x -> 100_000: O(n^2) chậm hơn O(n\
+      \ log n) hơn 30 lần!\n        int n100x = 100 * nBase;\n        verify(quadraticCost(n100x) > 30 * nLogNCost(n100x),\n\
+      \                \"Ở quy mô lớn 100x, bậc tăng trưởng áp đảo hoàn toàn hằng số tối ưu\");\n        System.out.println(\"\
+      G8C2_GrowthScalingFactor: All checks passed.\");\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\
+      \n- **Biên dịch và chạy:** `javac G8C2_GrowthScalingFactor.java && java G8C2_GrowthScalingFactor`\n- **Thực\
+      \ hành mở rộng:**\n  1. Thay thuật toán truy vấn thực tế (tìm giao của 2 danh sách kích thước `n`) từ hai\
+      \ vòng lặp lồng nhau sang sắp xếp + two pointers (`O(n log n)`) và kiểm chứng số phép so sánh khi `n = 1.000`\
+      \ và `n = 10.000`.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-001
+      - mathematical-foundations-overview-005
+      - function-growth-003
+      - function-growth-008
+      - function-growth-010
+  - index: 3
+    situation: Một thuật toán chia để trị xử lý danh sách bằng hai lời gọi con trên nửa dữ liệu rồi kết hợp kết
+      quả tuyến tính; người viết đề xuất độ phức tạp tuyến tính mà chưa phân tích hệ thức truy hồi.
+    resolve: 'Viết hệ thức truy hồi đúng cho thuật toán: `T(n) = 2T(n/2) + Θ(n)` (hai lời gọi con kích thước `n/2`
+      cộng bước ghép tuyến tính `Θ(n)`), sau đó giải bằng Định lý Thợ (Master Theorem — trường hợp `a = 2, b = 2,
+      f(n) = Θ(n) = Θ(n^(log_2 2))`) hoặc cây đệ quy (`log₂ n` tầng, mỗi tầng tốn `Θ(n)`) để kết luận đúng độ phức
+      tạp là `Θ(n log n)` chứ không phải `Θ(n)`. Áp dụng cho mọi thuật toán chia để trị.'
+    knowledge: Tổng chi phí của thuật toán chia để trị không chỉ bằng chi phí gộp tại gốc mà là tổng chi phí trên
+      tất cả các tầng của cây đệ quy. Với `T(n) = 2T(n/2) + Θ(n)`, mỗi tầng đều tốn tổng công `Θ(n)` qua `log₂ n`
+      tầng nên tổng độ phức tạp là `Θ(n log n)`.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nMột thuật toán chia để trị tách mảng `n` thành **2 bài toán con\
+      \ kích thước `n/2`** rồi gộp kết quả mất **`Θ(n)`** có hệ thức truy hồi:\n`T(n) = 2 T(n/2) + c · n`.\n\n-\
+      \ **Sai lầm khi ước lượng thành `Θ(n)`:** Chỉ nhìn chi phí bước gộp ở tầng gốc (`c · n`) mà quên rằng bên\
+      \ dưới có `log₂(n)` tầng đệ quy và **mỗi tầng đều tốn tổng công `c · n`**! Theo **Định lý Thợ (Master Theorem)**:\
+      \ `a = 2, b = 2`, `n^(log_2 2) = n¹`. Vì `f(n) = Θ(n)` rơi vào **Trường hợp 2**, tổng chi phí là **`T(n) =\
+      \ Θ(n log n)`**.\n- **Phản ví dụ số học (`n = 1024` vs `n = 65536`):** Nếu thật sự là `Θ(n)`, tăng `n` gấp\
+      \ `64` lần chỉ làm tổng công tăng `64` lần; thực tế tổng công `n log₂ n` tăng `64 * (16 / 10) = 102.4` lần!\n\
+      \n### 2. Chương trình Java kiểm chứng độc lập\n\n```java\npublic class G8C3_MasterTheoremDivideConquer {\n\
+      \    static long actualWorkUnits;\n\n    // Mô phỏng thuật toán chia để trị chuẩn (như MergeSort): T(n) =\
+      \ 2T(n/2) + n\n    static void divideAndConquer(int n) {\n        if (n <= 1) {\n            actualWorkUnits\
+      \ += 1;\n            return;\n        }\n        divideAndConquer(n / 2);\n        divideAndConquer(n - n\
+      \ / 2);\n        // Bước gộp kết quả tuyến tính Θ(n)\n        actualWorkUnits += n;\n    }\n\n    static void\
+      \ verify(boolean cond, String msg) {\n        if (!cond) throw new AssertionError(msg);\n    }\n\n    public\
+      \ static void main(String[] args) {\n        // Kiểm chứng đúng bằng nghiệm cây đệ quy tại các lũy thừa của\
+      \ 2: T(2^k) = (k + 1) * 2^k\n        for (int k = 1; k <= 16; k++) {\n            int n = 1 << k;\n      \
+      \      actualWorkUnits = 0;\n            divideAndConquer(n);\n            long exactFormula = (long) (k +\
+      \ 1) * n; // k tầng mỗi tầng tốn n + 2^k lá tốn 1\n            verify(actualWorkUnits == exactFormula, \"\
+      Sai công thức cây đệ quy tại n=\" + n);\n        }\n\n        // Bác bỏ giả thuyết Θ(n): đo tỷ số actualWorkUnits\
+      \ / n -> phải tăng tuyến tính theo log2(n)!\n        actualWorkUnits = 0; divideAndConquer(1024);   long work1k\
+      \ = actualWorkUnits;   // 11 * 1024\n        actualWorkUnits = 0; divideAndConquer(65536);  long work64k =\
+      \ actualWorkUnits;  // 17 * 65536\n        double ratioOverN_1k = (double) work1k / 1024;\n        double\
+      \ ratioOverN_64k = (double) work64k / 65536;\n        verify(ratioOverN_64k > ratioOverN_1k + 5.0,\n     \
+      \           \"work/n không phải hằng số mà tăng theo log2(n), chứng tỏ Θ(n log n) != Θ(n)\");\n        System.out.println(\"\
+      G8C3_MasterTheoremDivideConquer: All checks passed.\");\n    }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành\
+      \ mở rộng\n\n- **Biên dịch và chạy:** `javac G8C3_MasterTheoremDivideConquer.java && java G8C3_MasterTheoremDivideConquer`\n\
+      - **Thực hành mở rộng:**\n  1. Thử đổi thành `T(n) = T(n/2) + Θ(n)` (như QuickSelect trung bình chỉ đi vào\
+      \ 1 nhánh con) và kiểm chứng bằng code rằng `work/n` lúc này hội tụ về hằng số `2` -> đúng là **`Θ(n)`** (Master\
+      \ Theorem Trường hợp 3)!\n"
+    readmeRelated:
+      anchorList:
+      - recursion-and-recurrences-003
+      - recursion-and-recurrences-010
+      - recursion-and-recurrences-011
+      - models-and-practice-006
+  - index: 4
+    situation: Đội nghiên cứu chứng minh một cấu trúc tìm kiếm có thời gian trung bình tốt nhưng dữ liệu thực tế
+      luôn được sắp thứ tự trước; hành vi trường hợp xấu làm SLA truy vấn bị vi phạm.
+    resolve: 'Kiểm tra phân phối dữ liệu đầu vào thực tế và thay thế hoặc gia cố cấu trúc dữ liệu để loại bỏ kịch
+      bản suy biến `O(n)` ở trường hợp xấu: dùng cây cân bằng tự động (AVL / Red-Black tree) hoặc xáo trộn/chọn
+      chốt ngẫu nhiên cho cấu trúc phân hoạch để bảo đảm cận trên `O(log n)` trên mọi dữ liệu đã sắp thứ tự, đồng
+      thời đo độ trễ theo phân vị đuôi (p99) thay vì chỉ nhìn trung bình. Áp dụng khi cam kết SLA nghiêm ngặt.'
+    knowledge: Độ phức tạp trường hợp trung bình (average-case) giả định phân phối đầu vào ngẫu nhiên đều; khi dữ
+      liệu thực tế có cấu trúc đặc biệt (như đã sắp thứ tự sẵn), cấu trúc không cân bằng rơi vào trường hợp xấu
+      nhất (worst-case, ví dụ cây tìm kiếm nhị phân suy biến thành danh sách liên kết `O(n)`), phá vỡ ngưỡng SLA.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n\nĐộ phức tạp **trường hợp trung bình (average-case)** của Cây tìm\
+      \ kiếm nhị phân (BST) không cân bằng hoặc QuickSort chọn chốt đầu là `O(log n)` / `O(n log n)` **chỉ đúng\
+      \ khi giả định phân phối đầu vào ngẫu nhiên đều**.\n\n- **Phản ví dụ trên dữ liệu thực tế:** Dữ liệu đơn hàng,\
+      \ log ID hoặc timestamp phát sinh thực tế thường được chèn vào theo **thứ tự tăng dần sẵn**. Khi chèn `1,\
+      \ 2, 3, ..., n` vào BST không cân bằng, mọi phần tử mới đều rẽ sang nhánh phải — cây suy biến thành **danh\
+      \ sách liên kết lệch hẳn một phía có chiều cao `n - 1` (`O(n)` worst-case)**!\n- **Hậu quả:** Truy vấn tìm\
+      \ kiếm nhảy từ `~14` bước (`log₂ 10.000`) lên `10.000` bước -> phá vỡ SLA p99.\n- **Giải pháp:** Dùng cấu\
+      \ trúc tự cân bằng đảm bảo cận trên trường hợp xấu **`O(log n)`** (như **Red-Black Tree `TreeMap`** hoặc **AVL\
+      \ Tree**). Chiều cao của cây AVL với `n` nút luôn bị chặn chặt bởi `< 1.44 log₂(n + 2)` dù chèn dữ liệu đã\
+      \ sắp thứ tự.\n\n### 2. Chương trình Java kiểm chứng độc lập\n\n```java\npublic class G8C4_WorstCaseSortedInputBST\
+      \ {\n    static class Node {\n        int key, height = 1;\n        Node left, right;\n        Node(int key)\
+      \ { this.key = key; }\n    }\n\n    // BST không cân bằng: average O(log n) nhưng worst-case O(n) trên dữ\
+      \ liệu đã sắp xếp!\n    static Node insertUnbalancedIterative(Node root, int key) {\n        Node n = new\
+      \ Node(key);\n        if (root == null) return n;\n        Node cur = root;\n        while (true) {\n    \
+      \        if (key < cur.key) {\n                if (cur.left == null) { cur.left = n; break; }\n          \
+      \      cur = cur.left;\n            } else {\n                if (cur.right == null) { cur.right = n; break;\
+      \ }\n                cur = cur.right;\n            }\n        }\n        return root;\n    }\n\n    static\
+      \ int searchSteps(Node root, int target) {\n        int steps = 0;\n        Node cur = root;\n        while\
+      \ (cur != null) {\n            steps++;\n            if (target == cur.key) return steps;\n            cur\
+      \ = target < cur.key ? cur.left : cur.right;\n        }\n        return steps;\n    }\n\n    // AVL Tree:\
+      \ tự cân bằng bảo đảm worst-case O(log n) trên mọi phân phối đầu vào\n    static int h(Node n) { return n\
+      \ == null ? 0 : n.height; }\n    static void updateH(Node n) { n.height = 1 + Math.max(h(n.left), h(n.right));\
+      \ }\n    static Node rotateLeft(Node x) {\n        Node y = x.right; x.right = y.left; y.left = x;\n     \
+      \   updateH(x); updateH(y); return y;\n    }\n    static Node rotateRight(Node y) {\n        Node x = y.left;\
+      \ y.left = x.right; x.right = y;\n        updateH(y); updateH(x); return x;\n    }\n\n    static Node insertAVL(Node\
+      \ node, int key) {\n        if (node == null) return new Node(key);\n        if (key < node.key) node.left\
+      \ = insertAVL(node.left, key);\n        else if (key > node.key) node.right = insertAVL(node.right, key);\n\
+      \        else return node;\n        updateH(node);\n        int bal = h(node.left) - h(node.right);\n    \
+      \    if (bal > 1 && key < node.left.key) return rotateRight(node);\n        if (bal < -1 && key > node.right.key)\
+      \ return rotateLeft(node);\n        if (bal > 1 && key > node.left.key) { node.left = rotateLeft(node.left);\
+      \ return rotateRight(node); }\n        if (bal < -1 && key < node.right.key) { node.right = rotateRight(node.right);\
+      \ return rotateLeft(node); }\n        return node;\n    }\n\n    static void verify(boolean cond, String msg)\
+      \ {\n        if (!cond) throw new AssertionError(msg);\n    }\n\n    public static void main(String[] args)\
+      \ {\n        int n = 4096;\n        Node unbalanced = null, avl = null;\n        // Đầu vào thực tế: ID tăng\
+      \ dần sẵn 0..4095!\n        for (int i = 0; i < n; i++) {\n            unbalanced = insertUnbalancedIterative(unbalanced,\
+      \ i);\n            avl = insertAVL(avl, i);\n        }\n\n        int unbalancedWorstSteps = searchSteps(unbalanced,\
+      \ n - 1);\n        int avlWorstSteps = searchSteps(avl, n - 1);\n        verify(unbalancedWorstSteps == n,\n\
+      \                \"BST không cân bằng suy biến thành linked list tốn đúng n=4096 bước!\");\n        verify(avlWorstSteps\
+      \ <= 15,\n                \"AVL Tree bảo đảm worst-case O(log n) <= 15 bước (thực tế <= 12-13) dù input đã\
+      \ sắp thứ tự!\");\n        System.out.println(\"G8C4_WorstCaseSortedInputBST: All checks passed.\");\n   \
+      \ }\n}\n```\n\n### 3. Cách kiểm chứng & Thực hành mở rộng\n\n- **Biên dịch và chạy:** `javac G8C4_WorstCaseSortedInputBST.java\
+      \ && java G8C4_WorstCaseSortedInputBST`\n- **Thực hành mở rộng:**\n  1. Kiểm chứng thêm đầu vào giảm dần (`n-1`\
+      \ về `0`) cũng như hình zig-zag (`0, n-1, 1, n-2, ...`) để thấy AVL giữ chiều cao `O(log n)` trên mọi mẫu\
+      \ đầu vào.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-005
+      - mathematical-foundations-overview-007
+      - function-growth-004
+      - function-growth-006
+      - function-growth-011
+      - trees-005
+      - trees-007
+      - models-and-practice-001

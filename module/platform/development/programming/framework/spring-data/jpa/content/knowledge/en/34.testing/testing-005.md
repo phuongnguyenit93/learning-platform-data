@@ -1,4 +1,4 @@
-# Using flush and clear to Verify Actual Data in the Database
+# Flushing and clearing to verify actual database state
 
 ## 1. Why Do JPA Tests Need flush and clear?
 

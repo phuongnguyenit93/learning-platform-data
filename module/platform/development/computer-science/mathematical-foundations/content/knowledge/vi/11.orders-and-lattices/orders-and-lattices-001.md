@@ -283,7 +283,7 @@ Ví dụ, hai yêu cầu có thể lần lượt quan trọng hơn theo mức đ
 
 ### Phân quyền và kế thừa
 
-Quan hệ “vai trò \(r_1\) có quyền không ít hơn vai trò \(r_2\)” có thể được mô hình hóa bằng quan hệ bao hàm giữa các tập quyền:
+Quan hệ “vai trò \(r_1\) không có nhiều quyền hơn vai trò \(r_2\)” có thể được mô hình hóa bằng quan hệ bao hàm giữa các tập quyền:
 
 \[
 r_1\preceq r_2\quad\Longleftrightarrow\quad

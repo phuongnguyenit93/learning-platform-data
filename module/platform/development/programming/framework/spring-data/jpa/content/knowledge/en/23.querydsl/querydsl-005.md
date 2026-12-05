@@ -1,4 +1,4 @@
-# Combining Dynamic Search Conditions with BooleanBuilder
+# Composing dynamic search predicates with BooleanBuilder
 
 ## 1. Objectives
 

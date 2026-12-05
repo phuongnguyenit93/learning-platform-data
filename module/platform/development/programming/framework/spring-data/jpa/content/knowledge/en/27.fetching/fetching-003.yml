@@ -1,3 +1,3 @@
-menuLevel1: Tải dữ liệu
-menuLevel2: JOIN FETCH để tải dữ liệu theo nhu cầu từng trường hợp
+menuLevel1: Fetching and N+1 Prevention
+menuLevel2: Using JOIN FETCH for case-specific eager loading
 status: TRANSLATE

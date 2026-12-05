@@ -527,7 +527,6 @@ interviewQuestion:
       anchorList:
       - repositories-001
       - repositories-005
-      - entity-mapping-006
       - identifiers-005
       - identifiers-006
       - entity-lifecycle-008
@@ -563,7 +562,6 @@ interviewQuestion:
       \ tạo mới.\n"
     readmeRelated:
       anchorList:
-      - entity-mapping-006
       - identifiers-006
       - crud-operations-002
       - crud-operations-001
@@ -1439,6 +1437,7 @@ interviewQuestion:
       anchorList:
       - value-types-009
       - hibernate-extensions-005
+      - hibernate-extensions-009
   - index: 14
     question: Bạn quyết định chiến lược naming và mapping cho database schema đã tồn tại nhưng không tuân theo quy
       ước đặt tên Java như thế nào?
@@ -1876,6 +1875,7 @@ interviewQuestion:
       - performance-007
       - troubleshooting-006
       - troubleshooting-007
+      - entity-lifecycle-002
   - index: 9
     question: Bạn thiết kế cập nhật một detached entity để tránh ghi đè các trường bị thay đổi bởi transaction khác
       như thế nào?
@@ -2217,7 +2217,6 @@ interviewQuestion:
       - events-004
       - events-009
       - multiple-data-sources-004
-      - multiple-data-sources-005
       - multiple-data-sources-006
   - index: 1
     question: Bạn giải thích @Transactional ở service khác gì với transaction mặc định của một số phương thức repository
@@ -2300,7 +2299,6 @@ interviewQuestion:
       - transactions-004
       - transactions-012
       - multiple-data-sources-004
-      - multiple-data-sources-005
       - multiple-data-sources-007
   - index: 3
     question: Bạn nhận diện rủi ro khi đặt REQUIRES_NEW cho một thao tác ghi phụ mà transaction cha sau đó rollback
@@ -2339,7 +2337,6 @@ interviewQuestion:
       - bulk-operations-010
       - bulk-operations-011
       - multiple-data-sources-004
-      - multiple-data-sources-005
       - multiple-data-sources-006
   - index: 4
     question: Bạn giải thích vì sao gọi phương thức @Transactional từ chính cùng một bean có thể bỏ qua proxy advice
@@ -2383,7 +2380,6 @@ interviewQuestion:
       - transactions-001
       - transactions-003
       - transactions-005
-      - bulk-operations-003
       - bulk-operations-011
       - multiple-data-sources-001
       - multiple-data-sources-007
@@ -2467,7 +2463,6 @@ interviewQuestion:
       - transactions-001
       - transactions-003
       - bulk-operations-002
-      - bulk-operations-003
       - performance-009
       - performance-012
       - multiple-data-sources-007
@@ -2673,9 +2668,7 @@ interviewQuestion:
       - jpa-infrastructure-007
       - transactions-007
       - transactions-001
-      - transactions-002
       - transactions-003
-      - bulk-operations-003
   - index: 12
     question: Bạn xử lý tình huống exception đã bị catch nên transaction vẫn commit dù workflow thực tế thất bại
       như thế nào?
@@ -2708,7 +2701,6 @@ interviewQuestion:
       - transactions-001
       - transactions-010
       - transactions-012
-      - bulk-operations-003
       - bulk-operations-011
       - troubleshooting-008
       - troubleshooting-011
@@ -2751,7 +2743,6 @@ interviewQuestion:
       - transactions-005
       - transactions-007
       - transactions-003
-      - bulk-operations-003
       - troubleshooting-008
       - troubleshooting-011
       - troubleshooting-012
@@ -2903,6 +2894,7 @@ interviewQuestion:
       - events-010
       - troubleshooting-010
       - comprehensive-practice-006
+      - locking-and-concurrency-002
   - index: 17
     question: Bạn giải thích khi nào nên dùng LockModeType.PESSIMISTIC_WRITE và ảnh hưởng tới contention hoặc deadlock
       ra sao?
@@ -3890,6 +3882,7 @@ interviewQuestion:
       - events-003
       - events-005
       - versioning-and-upgrades-004
+      - auditing-008
   - index: 16
     question: Bạn sử dụng Spring Data JPA Specifications để kết hợp các predicate tìm kiếm động theo cách nào?
     knowledge: Cho repository kế thừa JpaSpecificationExecutor<T> và xây dựng các Specification<T> nhỏ (dựa trên
@@ -4088,7 +4081,6 @@ interviewQuestion:
     readmeRelated:
       anchorList:
       - repositories-003
-      - repositories-005
       - repositories-006
       - specifications-003
       - querydsl-001
@@ -4099,6 +4091,7 @@ interviewQuestion:
       - custom-repositories-006
       - application-design-007
       - application-design-010
+      - custom-repositories-008
   - index: 21
     question: Bạn mô tả cách truyền Pageable tới repository method và bảo vệ giới hạn kích thước trang từ phía client
       như thế nào?
@@ -4315,6 +4308,8 @@ interviewQuestion:
       - specifications-009
       - performance-007
       - performance-012
+      - parameters-and-results-010
+      - performance-003
   - index: 26
     question: Bạn phân tích rủi ro về số dòng kết quả và phân trang tại database khi dùng JOIN FETCH một collection,
       rồi đề xuất cách khắc phục như thế nào?
@@ -4535,7 +4530,6 @@ interviewQuestion:
       \ soi log SQL sinh ra trong integration test.\n"
     readmeRelated:
       anchorList:
-      - parameters-and-results-010
       - projections-and-dtos-003
       - projections-and-dtos-004
       - performance-004
@@ -5728,7 +5722,6 @@ interviewQuestion:
       - entity-lifecycle-002
       - scrolling-and-streams-010
       - custom-repositories-005
-      - custom-repositories-009
       - transactions-011
       - transactions-004
       - events-006

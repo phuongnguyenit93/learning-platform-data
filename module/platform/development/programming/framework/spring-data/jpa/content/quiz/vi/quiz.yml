@@ -395,6 +395,7 @@ quiz:
       - performance-007
       - troubleshooting-006
       - troubleshooting-007
+      - entity-lifecycle-002
     answers:
     - id: A
       answer: Entity được flush rồi xóa khỏi các bảng tương ứng
@@ -1015,7 +1016,6 @@ quiz:
       - transactions-002
       - transactions-003
       - multiple-data-sources-004
-      - multiple-data-sources-005
       - application-design-001
       - comprehensive-practice-002
       - comprehensive-practice-006
@@ -1057,7 +1057,6 @@ quiz:
       - transactions-004
       - transactions-001
       - transactions-003
-      - bulk-operations-003
       - bulk-operations-011
       - multiple-data-sources-001
       - multiple-data-sources-007
@@ -1101,7 +1100,6 @@ quiz:
       - transactions-001
       - transactions-003
       - bulk-operations-002
-      - bulk-operations-003
       - performance-009
       - performance-012
       - multiple-data-sources-007

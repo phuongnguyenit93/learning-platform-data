@@ -1,4 +1,4 @@
-# LazyInitializationException and Accessing Outside PersistenceContext
+# LazyInitializationException and out-of-session access
 
 ## Objectives
 

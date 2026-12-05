@@ -1,4 +1,4 @@
-# Why Pagination with Collection Fetch Joins Fails or Consumes Excessive Memory in Spring Data JPA
+# Why pagination with collection fetch joins is error-prone or memory-heavy
 
 Pagination is normally used to load only a subset of data, such as 20 posts per page. However, if a query simultaneously fetches a collection such as comments, orders, or lineItems, the number of SQL rows can be far larger than the number of root entities. One post with 10 comments produces 10 result rows after a JOIN. The database applies LIMIT/OFFSET to those rows, whereas the application expects to limit the number of Posts.
 

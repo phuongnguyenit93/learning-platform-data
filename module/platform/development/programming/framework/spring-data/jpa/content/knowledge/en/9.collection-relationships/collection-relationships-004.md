@@ -1,4 +1,4 @@
-# Replacing Many-to-Many with an Association Entity Having Its Own Attributes
+# Replacing many-to-many with an explicit join Entity
 
 In the relational model, a many-to-many relationship is typically stored using a join table containing foreign keys to two main tables. When the join table contains only the two foreign keys, JPA can represent it with `@ManyToMany`. However, when each link carries additional business data—such as enrollment date, status, score, role, quantity, or notes—the link itself becomes a meaningful object. At that point, you should model the join table as a separate entity, commonly called an **association entity** or **association object**.
 

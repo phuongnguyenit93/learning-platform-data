@@ -1,4 +1,4 @@
-# Building Multi-Criteria Search with Specification
+# Building multi-criteria search with Specifications
 
 ## 1. Why Do We Need Specification?
 

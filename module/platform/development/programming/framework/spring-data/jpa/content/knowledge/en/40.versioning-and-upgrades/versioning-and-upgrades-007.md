@@ -1,4 +1,4 @@
-# Updating Annotation Processors for Metamodel and Querydsl
+# Updating annotation processors for metamodel and Querydsl
 
 An annotation processor runs during Java compilation to analyze annotations on entities and generate supporting source code. In Spring Data JPA applications, two commonly generated code groups are:
 

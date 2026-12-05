@@ -608,7 +608,7 @@ Một số lỗi thường gặp khi cài stack, queue hoặc deque:
 - **Quên cập nhật cả head và tail khi deque xóa phần tử cuối:** cấu trúc có thể giữ con trỏ cũ.
 - **Dùng modulo với capacity bằng 0:** phải cấp phát capacity ban đầu dương hoặc xử lý riêng.
 - **Quên xử lý wrap-around khi mở rộng:** phải sao chép theo thứ tự logic.
-- **Dùng sai chiều duyệt khi cuộn mảng:** có thể đọc giá trị vừa cập nhật và vô tình biến 0/1 knapsack thành bài toán cho phép lấy lại vật phẩm.
+- **Tính sai chỉ số âm khi lùi head trong deque vòng:** phép modulo trên số âm trong một số ngôn ngữ cho kết quả âm; cần cộng thêm capacity trước khi lấy dư.
 - **Để capacity tăng tràn số nguyên:** cần giới hạn kích thước và kiểm tra trước khi nhân đôi.
 - **Giữ tham chiếu đến phần tử đã loại bỏ:** trong môi trường có GC, cần xóa tham chiếu nếu không muốn đối tượng tiếp tục sống; trong quản lý thủ công, phải giải phóng theo quy tắc sở hữu.
 - **Giả định thao tác đồng thời an toàn:** cấu trúc thông thường không tự động thread-safe.

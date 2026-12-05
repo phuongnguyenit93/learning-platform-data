@@ -1,4 +1,4 @@
-# Auto-Configuration Scope of @DataJpaTest
+# Auto-configuration scope of @DataJpaTest
 
 ## 1. What Is @DataJpaTest Used For?
 

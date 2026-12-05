@@ -1,4 +1,4 @@
-# Mapping JSON and Database-Specific Types in Hibernate
+# Mapping JSON and vendor-specific column types
 
 Hibernate extends JPA mapping capabilities to work with database types not directly represented by basic Java types, including JSON, SQL ARRAY, UUID, native enums, and RDBMS-specific types. For JSON, Hibernate 6 provides mapping via `@JdbcTypeCode(SqlTypes.JSON)`, allowing you to map a Java property such as a POJO, `Map`, or JSON tree structure to a database JSON column.
 

@@ -1,4 +1,4 @@
-# Persistence Unit, PersistenceContext, and Resource Lifecycle in Spring Data JPA
+# Persistence unit, PersistenceContext, and resource lifecycle
 
 This document explains how JPA organizes persistence configuration, creates and manages `EntityManagerFactory`, allocates `EntityManager`, binds a persistence context to a transaction, and releases resources. This is the infrastructure layer that determines the scope in which entities are managed, which database configuration queries use, and when connections are returned to the connection pool.
 

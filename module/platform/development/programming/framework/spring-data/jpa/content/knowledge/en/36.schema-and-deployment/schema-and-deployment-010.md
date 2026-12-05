@@ -1,4 +1,4 @@
-# Connectivity Checks, Error Observability, and Recovery from Database Incidents
+# Health checks, failure observability, and database recovery
 
 ## 1. Objectives and Scope
 

@@ -1,4 +1,4 @@
-# Using Testcontainers With PostgreSQL or MySQL
+# Using Testcontainers with PostgreSQL or MySQL
 
 ## 1. What Problems Does Testcontainers Solve in Spring Data JPA Testing?
 

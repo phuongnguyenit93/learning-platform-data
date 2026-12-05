@@ -1,4 +1,4 @@
-# TransientPropertyValueException and Unsaved References
+# TransientPropertyValueException and unsaved references
 
 **Module:** Spring Data JPA  
 **Knowledge group:** Troubleshooting

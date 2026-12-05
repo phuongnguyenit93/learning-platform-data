@@ -1,4 +1,4 @@
-# Unwrapping EntityManager to Session for Specific Needs
+# Unwrapping EntityManager to Session when needed
 
 ## 1. Purpose of unwrap
 

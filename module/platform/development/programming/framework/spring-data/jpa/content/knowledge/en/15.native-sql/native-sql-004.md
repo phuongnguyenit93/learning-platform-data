@@ -1,4 +1,4 @@
-# Returning Scalar Results, Interface Projections, and DTOs in Spring Data JPA Native SQL
+# Returning scalars, interface projections, and DTOs
 
 When running native SQL through Spring Data JPA, a query can return a single value, a set of columns, or an application-specific data structure. Choosing the result type determines how Spring Data JPA and the JPA provider map SQL rows into Java objects.
 

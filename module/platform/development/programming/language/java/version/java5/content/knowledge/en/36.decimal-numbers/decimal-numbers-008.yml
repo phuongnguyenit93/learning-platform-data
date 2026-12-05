@@ -1,3 +1,3 @@
-menuLevel1: Số thập phân
-menuLevel2: Cộng, trừ, nhân, chia với MathContext
-status: ''
+menuLevel1: Decimal Arithmetic and BigDecimal
+menuLevel2: Addition, Subtraction, Multiplication, and Division with MathContext
+status: TRANSLATE

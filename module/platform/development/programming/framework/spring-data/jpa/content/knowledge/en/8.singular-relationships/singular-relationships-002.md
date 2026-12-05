@@ -1,4 +1,4 @@
-# Mapping Many-to-One with @ManyToOne and @JoinColumn
+# Many-to-one mapping with @ManyToOne and @JoinColumn
 
 ## Objectives
 

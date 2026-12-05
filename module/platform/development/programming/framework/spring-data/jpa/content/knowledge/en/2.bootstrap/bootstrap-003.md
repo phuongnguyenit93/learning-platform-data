@@ -1,4 +1,4 @@
-# Configuring DataSource, Connection Details, and Environment Profiles
+# Configuring DataSource, connection properties, and environment profiles
 
 ## Objectives and Scope
 

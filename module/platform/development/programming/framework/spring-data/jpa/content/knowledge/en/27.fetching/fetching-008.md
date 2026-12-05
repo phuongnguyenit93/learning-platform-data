@@ -1,4 +1,4 @@
-# LazyInitializationException and Designing Data Read Boundaries
+# LazyInitializationException and designing read boundaries
 
 Hibernate uses lazy loading to defer loading associations until the application actually accesses that data. This avoids fetching unnecessary relationships, but the entity must still be attached to an active persistence context when Hibernate needs to query the database.
 

@@ -1,4 +1,4 @@
-# Mapping Date and Time with LocalDate, LocalDateTime, Instant, and Time Zones in Spring Data JPA
+# Temporal mapping with LocalDate, LocalDateTime, Instant, and time zones
 
 Java applications often need to store birth dates, payment dates, opening hours, record creation timestamps, and scheduled appointments in users' time zones. These values look similar yet represent different concepts. Choosing the wrong temporal type can cause dates to shift by a day, times to be wrong when deployed on servers in different time zones, or schedules to break when a region transitions to Daylight Saving Time (DST).
 

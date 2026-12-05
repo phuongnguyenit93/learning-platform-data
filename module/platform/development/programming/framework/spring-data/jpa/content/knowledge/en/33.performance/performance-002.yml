@@ -1,3 +1,3 @@
-menuLevel1: Hiệu năng
-menuLevel2: Quan sát số truy vấn, thời gian SQL và số dòng trả về
+menuLevel1: Performance Tuning
+menuLevel2: Monitoring query counts, SQL execution time, and row counts
 status: TRANSLATE

@@ -1,4 +1,4 @@
-# Observing Query Count, SQL Execution Time, and Returned Row Count in Spring Data JPA
+# Monitoring query counts, SQL execution time, and row counts
 
 ## 1. Why Observe Queries?
 

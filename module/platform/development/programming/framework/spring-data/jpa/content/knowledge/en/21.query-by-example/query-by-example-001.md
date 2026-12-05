@@ -1,4 +1,4 @@
-# Probe, Example, and ExampleMatcher Model in Spring Data JPA
+# Probe, Example, and ExampleMatcher model
 
 Query by Example (QBE) allows finding entities by creating a sample object (probe), populating the properties to search for, and describing how to match them using ExampleMatcher. Spring Data JPA converts the Example into query conditions, enabling applications to build dynamic search filters without writing a separate derived query or JPQL statement for every field combination.
 

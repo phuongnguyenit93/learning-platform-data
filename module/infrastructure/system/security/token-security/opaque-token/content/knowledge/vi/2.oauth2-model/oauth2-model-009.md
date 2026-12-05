@@ -326,7 +326,7 @@ Kiểm soát tập trung giúp AS nhanh chóng thay đổi trạng thái, nhưng
 | Request sai định dạng | `invalid_request` | Sửa request và content type |
 | AS quá tải hoặc tạm ngừng | `429`/`5xx` khi được triển khai như vậy | Retry có backoff, jitter, giới hạn số lần và timeout |
 
-OAuth token endpoint trả lỗi theo giao thức tại RFC 6749 `5.2. Đừng ghi credential hoặc access token vào log khi xử lý lỗi.
+OAuth token endpoint trả lỗi theo giao thức tại RFC 6749 mục 5.2. Đừng ghi credential hoặc access token vào log khi xử lý lỗi.
 
 ### 10.2 Lỗi xác thực hoặc xác minh tại RS
 

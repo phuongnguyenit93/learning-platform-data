@@ -1,4 +1,4 @@
-# Testing Hibernate Extensions Across Target Versions and Databases
+# Testing extensions on target Hibernate and database versions
 
 A Hibernate extension may pass unit tests yet fail on a different Hibernate version or a real database. The root cause is often differences in APIs/SPIs, how the provider generates SQL, JDBC data types, transaction semantics, dialects, migrations, or the extension failing to register in `SessionFactory`.
 

@@ -1,4 +1,4 @@
-# optional, nullable, Foreign Keys, and Unique Constraints in Spring Data JPA
+# optional, nullable, foreign keys, and unique constraints
 
 In singular JPA relationships, four concepts—**optional**, **nullable**, **foreign key**, and **unique constraint**—are related yet solve different problems. Understanding each concept accurately helps ensure the Java model reflects domain cardinality, the database protects data integrity, and the application handles both missing relationships and duplicate data properly.
 

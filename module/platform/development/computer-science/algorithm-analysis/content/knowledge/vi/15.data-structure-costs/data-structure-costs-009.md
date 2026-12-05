@@ -1093,4 +1093,3 @@ Cách lưu nhánh quyết định đánh đổi thời gian và bộ nhớ. Mả
 
 Khi chọn triển khai, cần xem cả độ dài khóa, bảng chữ cái, số tiền tố phân biệt, phân bố bậc nút, payload và đơn vị mã hóa văn bản. Trie nén giảm số nút ở các đường ít phân nhánh, còn benchmark giúp đánh giá overhead và cache. Phân tích đầy đủ những đại lượng này cho phép chọn cấu trúc phù hợp với cả yêu cầu thời gian lẫn giới hạn bộ nhớ.
 
-                                                                                                         

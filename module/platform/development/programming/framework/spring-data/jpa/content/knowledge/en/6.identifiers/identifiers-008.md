@@ -1,4 +1,4 @@
-# Derived Identity with @MapsId in Spring Data JPA
+# Derived identifiers with @MapsId
 
 In JPA, an entity can use another entity's primary key as all or part of its own primary key. This mapping style is called derived identity. The `@MapsId` annotation expresses that relationship: the relationship's foreign key simultaneously participates in the dependent entity's primary key.
 

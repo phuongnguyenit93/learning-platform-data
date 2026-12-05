@@ -1,4 +1,4 @@
-# Comparing One-to-Many with a Foreign Key vs. a Join Table
+# Foreign-key vs join-table one-to-many mappings
 
 ## 1. The One-to-Many Relationship Problem
 

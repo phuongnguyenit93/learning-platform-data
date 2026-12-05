@@ -1,4 +1,4 @@
-# existsById, count, and Query Cost
+# existsById, count, and query overhead
 
 ## Objectives
 

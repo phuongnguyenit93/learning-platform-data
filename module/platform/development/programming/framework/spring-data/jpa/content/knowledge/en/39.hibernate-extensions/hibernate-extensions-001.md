@@ -1,4 +1,4 @@
-# Distinguishing the Jakarta Persistence Standard from Hibernate-Specific Features
+# Jakarta Persistence standard vs Hibernate-specific features
 
 In Spring Data JPA, Jakarta Persistence defines the standard contract for mapping Java objects to relational data, while Hibernate ORM is a persistence provider that implements that contract and provides many proprietary features. The two concepts are often used together, yet they are not synonymous: code written against the standard API is easier to port to another provider, whereas code using Hibernate extensions can solve a specific need better but couples closely to Hibernate.
 

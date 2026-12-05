@@ -1,4 +1,4 @@
-# Testing Native Image, AOT, and Reflection When Deployment Requires It
+# Testing native images, AOT, and reflection when required
 
 When deploying Spring Data JPA as a GraalVM Native Image, tests running on a standard JVM are not enough to prove the application works properly. Native Image analyzes reachable code at build time; reflection calls, classpath resources, proxies, or dynamically loaded services may require additional metadata. Spring AOT pre-generates part of the initialization code and runtime hints, yet does not automatically guarantee that every third-party library, Hibernate extension, or JDBC driver is compatible with the native runtime.
 

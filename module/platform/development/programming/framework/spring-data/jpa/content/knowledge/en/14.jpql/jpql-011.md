@@ -1,4 +1,4 @@
-# Polymorphic Queries with TYPE and TREAT
+# Polymorphic queries with TYPE and TREAT
 
 ## Objectives
 

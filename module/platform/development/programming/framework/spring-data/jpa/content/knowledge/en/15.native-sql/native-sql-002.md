@@ -1,4 +1,4 @@
-# Declaring @Query With nativeQuery and Version Availability of @NativeQuery
+# Declaring @Query(nativeQuery = true) and version-specific @NativeQuery
 
 ## Objectives
 

@@ -1,4 +1,4 @@
-# Composing Multiple Fragments and Resolving Duplicate Methods in Spring Data JPA
+# Composing multiple fragments and resolving method collisions
 
 Spring Data JPA allows a repository to be composed from multiple parts: a base repository such as `JpaRepository`, application-defined repository fragments, and fragments provided by Spring Data. Each fragment can encapsulate a distinct set of behaviors, such as advanced search, reporting, bulk operations, or integration with another system.
 

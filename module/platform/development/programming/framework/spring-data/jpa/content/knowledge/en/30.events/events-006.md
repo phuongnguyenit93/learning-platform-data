@@ -1,4 +1,4 @@
-# Handling Events by Transaction Phase with @TransactionalEventListener
+# Handling events by transaction phase with @TransactionalEventListener
 
 A Spring business operation often needs to perform additional work after writing data: sending emails, invalidating caches, updating a search index, writing audit records, or notifying another module. Running side effects directly inside a service method can execute them before the database commits. If the transaction subsequently rolls back, the data does not exist yet the email or message has already been sent.
 

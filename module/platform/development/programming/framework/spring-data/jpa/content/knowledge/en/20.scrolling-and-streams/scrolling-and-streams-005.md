@@ -1,4 +1,4 @@
-# Constraints on Null Values and Sort Properties in Projections
+# Null constraints and sort properties in projections
 
 ## 1. Why Do Nulls and Sorting Matter for Projections?
 

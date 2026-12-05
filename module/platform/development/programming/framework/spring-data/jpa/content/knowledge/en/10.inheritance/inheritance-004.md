@@ -1,4 +1,4 @@
-# JOINED Strategy and Table Join Costs in Spring Data JPA
+# JOINED strategy and table-join overhead
 
 JPA provides several ways to map inheritance between entity classes and relational tables. With the **JOINED** strategy, each entity class in the inheritance hierarchy has its own table; the subclass table uses its primary key simultaneously as a foreign key referencing the parent class's table. This normalizes data and keeps specialized columns in their proper tables, but queries that assemble an entity across multiple inheritance levels often require joining multiple tables.
 

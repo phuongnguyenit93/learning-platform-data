@@ -1,112 +1,112 @@
 menu:
-- title: Bản đồ nền tảng toán
+- title: Mathematical Foundations Map
   slug: mathematical-foundations-overview
   index: 0
-- title: Ngôn ngữ toán học
+- title: Mathematical Language and Notation
   slug: mathematical-language
   index: 1
-- title: Logic mệnh đề
+- title: Propositional Logic
   slug: propositional-logic
   index: 2
-- title: Logic vị từ
+- title: Predicate Logic
   slug: predicate-logic
   index: 3
-- title: Phương pháp chứng minh
+- title: Proof Techniques
   slug: proof-methods
   index: 4
-- title: Quy nạp và bất biến
+- title: Induction and Invariants
   slug: induction-and-invariants
   index: 5
-- title: Tập hợp
+- title: Set Theory
   slug: sets
   index: 6
-- title: Quan hệ
+- title: Relations
   slug: relations
   index: 7
-- title: Hàm số
+- title: Functions
   slug: functions
   index: 8
-- title: Lực lượng và vô hạn
+- title: Cardinality and Infinity
   slug: cardinality-and-infinity
   index: 9
-- title: Thứ tự và dàn
+- title: Orders and Lattices
   slug: orders-and-lattices
   index: 10
-- title: Số học và đồng dư
+- title: Number Theory and Modular Arithmetic
   slug: number-theory-and-congruences
   index: 11
-- title: Cấu trúc đại số
+- title: Algebraic Structures
   slug: algebraic-structures
   index: 12
-- title: Đại số Boolean
+- title: Boolean Algebra
   slug: boolean-algebra
   index: 13
-- title: Dãy và tổng
+- title: Sequences and Summations
   slug: sequences-and-sums
   index: 14
-- title: Tăng trưởng hàm
+- title: Growth of Functions
   slug: function-growth
   index: 15
-- title: Đệ quy và truy hồi
+- title: Recursion and Recurrence Relations
   slug: recursion-and-recurrences
   index: 16
-- title: Nguyên lý đếm
+- title: Counting Principles
   slug: counting-principles
   index: 17
-- title: Tổ hợp nâng cao
+- title: Advanced Combinatorics
   slug: advanced-combinatorics
   index: 18
-- title: Hàm sinh
+- title: Generating Functions
   slug: generating-functions
   index: 19
-- title: Lý thuyết đồ thị
+- title: Graph Theory
   slug: graph-theory
   index: 20
-- title: Cây
+- title: Trees
   slug: trees
   index: 21
-- title: Đường đi và mạng
+- title: Paths and Networks
   slug: paths-and-networks
   index: 22
-- title: Xác suất cơ sở
+- title: Probability Fundamentals
   slug: probability-basics
   index: 23
-- title: Biến ngẫu nhiên
+- title: Random Variables
   slug: random-variables
   index: 24
-- title: Phân phối xác suất
+- title: Probability Distributions
   slug: probability-distributions
   index: 25
-- title: Kỳ vọng và hội tụ
+- title: Expectation and Convergence
   slug: expectations-and-convergence
   index: 26
-- title: Thống kê và suy luận
+- title: Statistics and Inference
   slug: statistics-and-inference
   index: 27
-- title: Lý thuyết thông tin
+- title: Information Theory
   slug: information-theory
   index: 28
-- title: Vectơ và không gian
+- title: Vectors and Vector Spaces
   slug: vectors-and-spaces
   index: 29
-- title: Ma trận và hệ tuyến tính
+- title: Matrices and Linear Systems
   slug: matrices-and-linear-systems
   index: 30
-- title: Trị riêng và phân rã
+- title: Eigenvalues and Matrix Decompositions
   slug: eigenvalues-and-decompositions
   index: 31
-- title: Giải tích một biến
+- title: Single-Variable Calculus
   slug: single-variable-calculus
   index: 32
-- title: Giải tích nhiều biến
+- title: Multivariable Calculus
   slug: multivariable-calculus
   index: 33
-- title: Tối ưu hóa
+- title: Optimization
   slug: optimization
   index: 34
-- title: Tính toán số
+- title: Numerical Computation
   slug: numerical-computation
   index: 35
-- title: Mô hình và thực hành
+- title: Modeling and Practice
   slug: models-and-practice
   index: 36

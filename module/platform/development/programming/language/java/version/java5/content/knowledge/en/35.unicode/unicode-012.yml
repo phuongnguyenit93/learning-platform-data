@@ -1,3 +1,3 @@
-menuLevel1: Unicode
-menuLevel2: Phân biệt xử lý code point với phân đoạn ký tự người dùng nhìn thấy
-status: ''
+menuLevel1: Unicode and Supplementary Characters
+menuLevel2: Code Point Processing vs. User-Perceived Character Segmentation
+status: TRANSLATE

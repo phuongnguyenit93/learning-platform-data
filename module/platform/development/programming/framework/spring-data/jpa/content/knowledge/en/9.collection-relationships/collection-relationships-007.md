@@ -1,4 +1,4 @@
-# Mapping Map Keys with @MapKey and Its Variants
+# Mapping Map keys with @MapKey and related annotations
 
 ## 1. Objectives
 

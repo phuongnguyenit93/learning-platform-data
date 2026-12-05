@@ -1,4 +1,4 @@
-# Timeout, Flush, and When Constraint Errors Occur
+# Timeouts, flush timing, and when constraint errors surface
 
 In Spring Data JPA, these three concepts are closely related yet solve different problems:
 

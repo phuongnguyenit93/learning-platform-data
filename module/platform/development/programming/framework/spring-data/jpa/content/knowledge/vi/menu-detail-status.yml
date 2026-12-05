@@ -514,13 +514,40 @@ menu:
       | Đánh giá tương thích trước khi triển khai | Áp dụng được checklist kiểm tra dialect, kiểu dữ liệu, khóa và kiểm thử bằng Testcontainers cho database đích |
   - slug: bootstrap-007
     title: Cấu hình ghi nhật ký SQL và tham số truy vấn theo môi trường
-    status: ""
+    status: WRITTEN
     difficult: BASIC
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Cấu hình tách biệt giữa logging câu SQL qua logger org.hibernate.SQL và logging tham số bind/extract qua logger của Hibernate 6 theo từng Spring profile.
+    problemSolved: Tránh bật spring.jpa.show-sql in thẳng ra stdout làm mất kiểm soát theo môi trường hoặc làm rò rỉ dữ liệu nhạy cảm của tham số truy vấn lên hệ thống log production.
+    mechanism: Hibernate 6 tách riêng logger phát SQL (org.hibernate.SQL ở mức DEBUG) với logger ghi giá trị tham số (org.hibernate.orm.jdbc.bind và extract ở mức TRACE), cho phép bật/tắt độc lập qua Spring profile.
+    applicationValue: Giúp đội kỹ thuật quan sát đúng SQL và bind parameter khi gỡ lỗi trên local hoặc test có kiểm soát, đồng thời giữ production an toàn trước rủi ro lộ PII và quá tải log.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Cấu hình ghi nhật ký SQL và tham số truy vấn theo môi trường**
+
+      Bài học giúp bạn phân biệt cơ chế ghi log SQL và tham số bind trong Spring Boot / Hibernate 6, từ đó thiết lập cấu hình logging an toàn theo từng môi trường thay vì bật `show-sql` tràn lan. Bạn cũng nắm rõ giới hạn chẩn đoán của SQL log về thời gian thực thi và thời điểm flush hay commit.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Tách biệt SQL logging và bind-parameter tracing
+      1. Vì sao nên tắt `spring.jpa.show-sql` và thay bằng `logging.level.org.hibernate.SQL=DEBUG`?
+      2. Trong Hibernate 6, cần bật logger nào ở mức `TRACE` để xem giá trị tham số bind (và khác gì với Hibernate 5 `BasicBinder`)?
+      3. Vì sao không nên gắn profile `sql-params` chứa bind parameter một cách mặc định trên staging hay production?
+
+      ### Giới hạn chẩn đoán và kiểm soát khi dùng SQL log
+      1. Khi thấy dấu `?` trong log `org.hibernate.SQL`, vì sao không nên tin vào một giả thuyết nội suy tham số thủ công?
+      2. Log SQL của Hibernate phản ánh thời điểm nào trong vòng đời persistence context (`flush` hay `commit`) và vì sao không thay thế được công cụ đo query plan hay timing ở database?
+      3. Trên `@DataJpaTest`, thuộc tính `showSql = false` có tác dụng gì khi muốn cấu hình logger tường minh?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Cấu hình SQL log chuẩn theo profile | Tắt `show-sql`, cấu hình đúng `org.hibernate.SQL`, `format_sql`, `highlight_sql` và `org.hibernate.orm.jdbc.bind` tách profile riêng |
+      | Bảo vệ an toàn dữ liệu log | Ngăn chặn rò rỉ dữ liệu nhạy cảm từ bind parameter trên môi trường chia sẻ và production |
+      | Đọc hiểu đúng ngữ cảnh SQL log | Phân biệt được thời điểm câu SQL xuất hiện lúc flush với trạng thái commit và không dùng SQL log thay thế đo hiệu năng DB |
   - slug: bootstrap-008
     title: 'Tổ chức gói mã nguồn và phạm vi quét Entity, Repository'
     status: WRITTEN
@@ -1073,13 +1100,40 @@ menu:
       | Phòng tránh lỗi định danh | Tránh được các lỗi dùng DTO, primitive, raw type, thiếu `@Id` hoặc định nghĩa lại `findById` sai ngữ nghĩa khóa chính |
   - slug: repositories-005
     title: Cơ chế tạo proxy và vai trò của SimpleJpaRepository
-    status: ""
+    status: WRITTEN
     difficult: ADVANCED
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Cơ chế Spring Data JPA tạo JDK dynamic proxy bọc repository interface, định tuyến lời gọi phương thức tới SimpleJpaRepository, query lookup hoặc custom fragment.
+    problemSolved: Loại bỏ hiểu nhầm coi repository là magic không có class thực thi, tránh gọi sai transaction boundary hoặc mở rộng sai cách khi tùy biến hành vi cơ sở.
+    mechanism: '@EnableJpaRepositories đăng ký JpaRepositoryFactoryBean và JpaRepositoryFactory để sinh proxy singleton gắn RepositoryMethodInvoker điều phối qua transaction-scoped EntityManager proxy tới SimpleJpaRepository và query executor.'
+    applicationValue: Giúp chẩn đoán đúng proxy trong stack trace, chọn đúng nơi đặt @Transactional ở service, mở rộng repositoryBaseClass khi cần và cấu hình bootstrap mode phù hợp.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Cơ chế tạo proxy và vai trò của SimpleJpaRepository**
+
+      Bài học giải mã kiến trúc runtime đứng sau một repository interface trong Spring Data JPA: từ bước quét và tạo dynamic proxy khi khởi động cho đến cách proxy điều phối các lời gọi CRUD sang `SimpleJpaRepository` hoặc truy vấn tự tạo. Qua đó bạn hiểu rõ vì sao singleton repository vẫn thread-safe và nơi đặt ranh giới giao dịch hợp lý.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Kiến trúc tạo proxy và định tuyến phương thức
+      1. Khi gọi một method trên `JpaRepository`, có những nhánh thực thi chính nào đằng sau dynamic proxy?
+      2. `JpaRepositoryFactoryBean`, `JpaRepositoryFactory` và `RepositoryFactorySupport` đảm nhiệm vai trò gì trong quá trình khởi tạo bean repository?
+      3. `SimpleJpaRepository.save()` dựa vào thành phần nào để quyết định gọi `persist` hay `merge`?
+
+      ### Thread-safety, bootstrap mode và tùy biến mở rộng
+      1. Vì sao bean repository là singleton nhưng không gây xung đột `PersistenceContext` giữa nhiều request đồng thời?
+      2. Khi muốn kiểm tra lớp thực thi và proxy của repository hoặc điều chỉnh thời điểm khởi tạo với `BootstrapMode`, cần kiểm tra và cấu hình ra sao?
+      3. Vì sao vẫn cần đặt `@Transactional` ở tầng `@Service` thay vì phụ thuộc vào transaction mặc định trên từng phương thức của `SimpleJpaRepository`?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Giải thích luồng thực thi repository | Trình bày được quá trình tạo proxy lúc bootstrap và 5 nhánh định tuyến phương thức của repository |
+      | Vận dụng đúng transaction và EntityManager | Hiểu cơ chế transaction-scoped EntityManager proxy và đặt ranh giới unit-of-work ở tầng service |
+      | Chẩn đoán và mở rộng chuẩn xác | Sử dụng được `AopUtils`, hiểu tác động của `repositoryBaseClass` và lựa chọn bootstrap mode hợp lý |
   - slug: repositories-006
     title: Chọn lọc phương thức bằng RepositoryDefinition và interface cơ sở
     status: WRITTEN
@@ -1338,13 +1392,40 @@ menu:
       | Kiểm chứng quá trình hydrate | Viết test `@DataJpaTest` với `flush()` và `clear()` xác nhận giá trị được lưu và nạp lại chính xác |
   - slug: entity-mapping-004
     title: '@Column, nullability, độ dài, precision và scale'
-    status: ""
+    status: WRITTEN
     difficult: BASIC
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Phân biệt ba lớp kiểm soát dữ liệu gồm metadata @Column, Bean Validation và ràng buộc vật lý trên bảng cho nullable, length, precision và scale.
+    problemSolved: Ngăn lỗi cắt chuỗi, mất độ chính xác số thực dấu phẩy động với tiền tệ, hoặc hiểu nhầm @Column là lớp kiểm tra đầu vào thay cho schema migration và validation.
+    mechanism: '@Column cung cấp metadata ánh xạ và DDL hint cho JPA/Hibernate nhưng không tự chặn dữ liệu lúc runtime nếu database thiếu NOT NULL/varchar(n)/numeric(p,s)/CHECK hoặc ứng dụng thiếu Bean Validation.'
+    applicationValue: Giúp thiết kế cột chuỗi và BigDecimal chính xác giữa entity, DTO validation và script migration, kèm bài test round-trip kiểm chứng hành vi thực trên database.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **@Column, nullability, độ dài, precision và scale**
+
+      Bài học giúp bạn phân tách rạch ròi vai trò của `@Column`, Bean Validation và ràng buộc thực tế ở cơ sở dữ liệu đối với tính bắt buộc, độ dài chuỗi và độ chính xác số thập phân. Trọng tâm thực hành là thiết kế mapping an toàn cho chuỗi và `BigDecimal` cũng như kiểm chứng qua database thật.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Phân tách 3 lớp ràng buộc và nullability
+      1. `@Column(nullable = false, length = ...)`, Bean Validation (`@NotBlank`, `@Size`, `@Digits`) và ràng buộc DDL ở database khác nhau ở thời điểm kiểm tra như thế nào?
+      2. Khi migration dùng Flyway/Liquibase, vì sao khai báo trên `@Column` vẫn có giá trị và khi nào ứng dụng có thể bị hiểu nhầm nếu bỏ qua constraint ở DB?
+      3. Khác biệt thực tế giữa `NULL`, chuỗi rỗng `""` và số `0`, cũng như giữa kiểu nguyên thủy và wrapper trên entity là gì?
+
+      ### Độ dài chuỗi và ánh xạ BigDecimal chính xác
+      1. Tại sao không nên dùng `double` hoặc `float` cho giá trị tiền tệ hay số đo cần chính xác tuyệt đối, và cần chú ý gì khi khởi tạo `BigDecimal`?
+      2. `precision` và `scale` trên `@Column` quy định giới hạn phần nguyên và phần thập phân như thế nào, và vì sao DB như PostgreSQL có thể làm tròn trước khi kiểm tra vượt ngưỡng?
+      3. Làm sao kiểm tra chắc chắn độ dài ký tự/byte và hành vi làm tròn hay từ chối bằng round-trip `flush()` + `clear()` + `find()`?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Kết hợp 3 lớp ràng buộc đúng vai trò | Phối hợp đồng bộ Bean Validation ở đầu vào, `@Column` ở entity và `NOT NULL`/`varchar`/`numeric`/`CHECK` trong migration |
+      | Ánh xạ chuỗi và tiền tệ an toàn | Dùng đúng `BigDecimal("...")`, tính đúng `precision - scale`, xử lý làm tròn tường minh (`RoundingMode`) và kiểm tra bằng `compareTo` |
+      | Kiểm chứng schema bằng test thật | Viết được integration test kết hợp `flush`/`clear` và đối chiếu `information_schema.columns` trên RDBMS đích |
   - slug: entity-mapping-005
     title: Phân biệt ràng buộc ánh xạ, Bean Validation và ràng buộc cơ sở dữ liệu
     status: WRITTEN
@@ -1384,13 +1465,40 @@ menu:
       | Xử lý lỗi theo đúng tầng | Bắt và chuyển đổi lỗi validation hoặc lỗi constraint thành mã phản hồi API phù hợp, không lộ chi tiết SQL |
   - slug: entity-mapping-006
     title: Loại trừ thuộc tính bằng @Transient và từ khóa transient
-    status: ""
+    status: WRITTEN
     difficult: BASIC
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Phân biệt @jakarta.persistence.Transient với từ khóa Java transient, đúng gói annotation, vị trí đặt theo AccessType và giới hạn truy vấn đối với field transient.
+    problemSolved: Tránh nhầm lẫn giữa các annotation @Transient khác package, mất dữ liệu khi nhầm field không lưu xuống DB hoặc lỗi runtime khi tham chiếu thuộc tính transient trong JPQL.
+    mechanism: '@jakarta.persistence.Transient hướng dẫn JPA provider bỏ qua thuộc tính khỏi persistence metamodel và SQL, trong khi từ khóa transient chỉ tác động serialization Java (dù Hibernate có tôn trọng field modifier theo AccessType).'
+    applicationValue: Giúp tách sạch trường tính toán tạm trên entity khỏi cột DB và payload API, tránh rò rỉ dữ liệu qua JSON và kiểm chứng loại trừ bằng Metamodel cùng reload test.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Loại trừ thuộc tính bằng @Transient và từ khóa transient**
+
+      Bài học giúp bạn hiểu đúng cách loại trừ thuộc tính không lưu trữ khỏi ánh xạ JPA bằng `@Transient` và phân biệt nó với từ khóa `transient` của Java. Bạn cũng nắm được quy tắc đặt annotation theo `AccessType`, giới hạn không thể truy vấn qua JPQL/derived query và các lựa chọn thay thế phù hợp.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Phân biệt @Transient, từ khóa transient và package
+      1. `jakarta.persistence.Transient` khác gì với từ khóa `transient` của Java, `org.springframework.data.annotation.Transient` và `java.beans.Transient`?
+      2. Khi entity dùng `AccessType.FIELD` so với `AccessType.PROPERTY`, đặt `@Transient` ở đâu mới được JPA provider tôn trọng đúng?
+      3. Tại sao không nên đồng nhất thuộc tính `@Transient` trên entity với cơ chế ẩn dữ liệu khi serialize JSON ra API (`@JsonIgnore` hoặc DTO)?
+
+      ### Giới hạn truy vấn và lựa chọn thay thế
+      1. Điều gì xảy ra nếu viết derived query hoặc JPQL tham chiếu tới một thuộc tính đánh dấu `@Transient`?
+      2. Khi nào nên dùng `@Transient` tính toán trong bộ nhớ, khi nào dùng `@Column(insertable = false, updatable = false)` hoặc projection/DTO, và khi nào cần cẩn thận với giá trị cũ được cache ở `@PostLoad`?
+      3. Làm sao kiểm chứng một thuộc tính thực sự bị loại khỏi persistence mapping bằng `Metamodel` và kiểm thử `flush`/`clear`/`find`?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Sử dụng đúng @Transient theo ngữ cảnh | Chọn đúng `jakarta.persistence.Transient`, đặt đúng vị trí theo `AccessType` và không nhầm với serialization JSON |
+      | Tránh sai lầm trong truy vấn và vòng đời | Không tham chiếu thuộc tính transient trong JPQL/derived query và hiểu rõ trạng thái biến mất sau reload |
+      | Chọn đúng phương án thiết kế | Phân biệt được khi nào dùng `@Transient`, cột read-only hay projection/DTO và kiểm chứng qua `Metamodel` |
   - slug: entity-mapping-007
     title: Ánh xạ thời gian bằng LocalDate, LocalDateTime, Instant và múi giờ
     status: WRITTEN
@@ -1506,13 +1614,40 @@ menu:
       | Quyết định kiến trúc lưu trữ | Lựa chọn có căn cứ giữa lưu LOB trong database với lưu metadata ở DB và tệp ở object storage |
   - slug: entity-mapping-010
     title: Quy tắc đặt tên vật lý, tên logic và tên trùng từ khóa SQL
-    status: ""
+    status: WRITTEN
     difficult: INTERMEDIATE
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Bốn không gian tên trong JPA/Hibernate gồm tên Java, tên @Entity cho JPQL, tên logic qua ImplicitNamingStrategy và tên vật lý qua PhysicalNamingStrategy cùng xử lý từ khóa SQL.
+    problemSolved: Tránh sai lệch tên bảng/cột giữa entity và migration, lỗi cú pháp SQL khi đặt tên như order/group, hoặc hiểu nhầm quy tắc viết hoa/thường trên PostgreSQL.
+    mechanism: Hibernate xác định tên logic cho bảng/cột thiếu tên tường minh qua ImplicitNamingStrategy rồi luôn chuyển tên đó (kể cả tên đã khai báo trong @Table/@Column) qua PhysicalNamingStrategy trước khi sinh SQL vật lý.
+    applicationValue: Giúp đồng bộ quy ước snake_case giữa Java và Flyway/Liquibase, chọn giải pháp đổi tên ngữ cảnh thay vì quote định danh hàng loạt và kiểm chứng bằng ddl-auto=validate.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Quy tắc đặt tên vật lý, tên logic và tên trùng từ khóa SQL**
+
+      Bài học phân tách bốn không gian đặt tên trong JPA và Hibernate từ mã Java cho tới định danh bảng/cột thực tế trong database. Bạn sẽ nắm vững cơ chế hoạt động của `ImplicitNamingStrategy`, `PhysicalNamingStrategy`, cách xử lý từ khóa SQL như `order` hay `user`, và tác động của việc quote định danh trên PostgreSQL.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Bốn không gian tên và hai chiến lược đặt tên Hibernate
+      1. Tên thuộc tính/lớp Java, tên `@Entity(name = ...)`, tên logic và tên vật lý ở DB khác nhau ở đâu trong quá trình viết JPQL và sinh SQL?
+      2. `ImplicitNamingStrategy` và `PhysicalNamingStrategy` tham gia ở bước nào, và vì sao tên đã khai báo tường minh trong `@Table`/`@Column` vẫn đi qua `PhysicalNamingStrategy`?
+      3. Khi làm việc với database legacy giữ nguyên camelCase, `PhysicalNamingStrategyStandardImpl` khác gì với chiến lược snake_case mặc định của Spring Boot?
+
+      ### Từ khóa SQL, quoted identifiers và đồng bộ migration
+      1. Vì sao đổi tên bảng/cột theo ngữ cảnh (như `purchase_orders`) thường an toàn hơn bật `hibernate.globally_quoted_identifiers`?
+      2. Trên PostgreSQL, sự khác biệt giữa định danh không quote và định danh nằm trong dấu ngoặc kép `"..."` về phân biệt chữ hoa/thường và giới hạn độ dài 63 byte là gì?
+      3. Vì sao `mappedBy` luôn dùng tên thuộc tính Java còn `@JoinColumn(name = ...)` dùng tên cột qua chiến lược đặt tên vật lý, và làm sao kiểm chứng đồng bộ với migration?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Phân biệt 4 không gian đặt tên | Dùng đúng tên entity/property trong JPQL và kiểm soát chính xác tên bảng/cột vật lý qua `@Table`/`@Column` và naming strategy |
+      | Xử lý an toàn từ khóa SQL | Áp dụng đặt tên giàu ngữ nghĩa hoặc quote có chọn lọc thay cho global quoting gây khó khăn cho truy vấn thủ công |
+      | Đồng bộ entity với schema thực tế | Phối hợp chuẩn xác giữa quy ước đặt tên Hibernate, script Flyway/Liquibase và kiểm tra `ddl-auto=validate` |
 - slug: identifiers
   title: Khóa định danh
   childs:
@@ -1851,13 +1986,40 @@ menu:
       | Kiểm thử độ tin cậy của khóa | Viết unit test JUnit 5 kiểm tra tính đối xứng/bắc cầu/`HashSet` cùng integration test round-trip với database. |
   - slug: identifiers-010
     title: Tác động của chiến lược sinh khóa đến nhập dữ liệu theo lô
-    status: ""
+    status: WRITTEN
     difficult: ADVANCED
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Ảnh hưởng của IDENTITY, SEQUENCE (allocationSize), UUID và khóa gán sẵn tới khả năng Hibernate gom lô INSERT JDBC, thứ tự khóa ngoại và quản lý PersistenceContext.
+    problemSolved: Khắc phục tình trạng cấu hình batch_size nhưng ứng dụng vẫn gửi từng câu INSERT rời rạc, chọn nhầm merge() với ID gán sẵn, hoặc cạn bộ nhớ khi gọi saveAll quá lớn.
+    mechanism: IDENTITY buộc Hibernate thực thi INSERT ngay khi persist để lấy khóa nên vô hiệu hóa JDBC insert batching, trong khi SEQUENCE dùng pool allocationSize (khớp increment by) giúp cấp phát ID trước và gom batch theo flush/clear chunk.
+    applicationValue: Giúp thiết kế chiến lược khóa chính và pipeline nhập dữ liệu cân bằng giữa thông lượng, chi phí round-trip, trật tự quan hệ cha-con và điểm tách sang JdbcTemplate hoặc bulk load.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Tác động của chiến lược sinh khóa đến nhập dữ liệu theo lô**
+
+      Bài học phân tích mối liên hệ trực tiếp giữa thời điểm sinh khóa chính và khả năng gom lô `INSERT` của Hibernate khi nhập dữ liệu khối lượng lớn. Bạn sẽ phân biệt rõ kích thước lô đầu vào, JDBC batch size, `allocationSize` của sequence và cửa sổ `flush()`/`clear()`, cũng như biết lúc nào nên chuyển sang đường ghi JDBC chuyên biệt.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Chiến lược sinh khóa và cơ chế gom lô INSERT
+      1. Vì sao `GenerationType.IDENTITY` vô hiệu hóa JDBC insert batching trong Hibernate ORM dù bạn đã cấu hình `hibernate.jdbc.batch_size`?
+      2. `GenerationType.SEQUENCE` cho phép gom batch như thế nào, và vì sao `allocationSize` trên `@SequenceGenerator` cần khớp với `INCREMENT BY` của sequence trong database?
+      3. Khi dùng khóa `UUID` hoặc khóa nghiệp vụ gán sẵn trước khi gọi `saveAll`, tại sao có thể phát sinh thêm câu `SELECT` do `merge()` và cách tránh bằng `Persistable` là gì?
+
+      ### Tối ưu luồng nhập lô và giới hạn ORM
+      1. Trong cùng một luồng nhập, cần phối hợp `hibernate.jdbc.batch_size`, `hibernate.order_inserts` và `flush()` + `clear()` theo từng chunk như thế nào để kiểm soát cả round-trip lẫn heap memory?
+      2. Khi nhập đồ thị cha-con, thứ tự khóa ngoại ảnh hưởng ra sao tới hiệu quả gom lô?
+      3. Tại sao chiến lược sinh khóa theo lô có thể tạo khoảng trống ID khi rollback hoặc retry, và khi nào nên bỏ qua ORM để dùng `JdbcTemplate.batchUpdate` hoặc staging table?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Chọn chiến lược ID hỗ trợ batching | Lựa chọn đúng `SEQUENCE` với `allocationSize` đồng bộ DB hoặc UUID `Persistable` thay cho `IDENTITY` trên luồng ghi lô |
+      | Cấu hình và kiểm soát bộ nhớ lô | Kết hợp đúng `batch_size`, `order_inserts` và vòng lặp chunk `flush()`/`clear()` theo transaction hợp lý |
+      | Chọn đúng công cụ cho khối lượng lớn | Nhận diện điểm giới hạn của JPA batching và tách sang JDBC batch hoặc staging/COPY khi yêu cầu thông lượng rất cao |
 - slug: value-types
   title: Kiểu giá trị
   childs:
@@ -2196,13 +2358,40 @@ menu:
   childs:
   - slug: singular-relationships-001
     title: Phân biệt quan hệ đơn hướng, hai hướng và phía sở hữu
-    status: ""
+    status: WRITTEN
     difficult: BASIC
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Phân biệt bản số lượng (cardinality), hướng điều hướng (direction) và phía sở hữu (owning side qua @JoinColumn) so với phía nghịch đảo (mappedBy) trong quan hệ đơn trị.
+    problemSolved: Tránh lỗi khóa ngoại bị null do chỉ cập nhật phía mappedBy, tránh tạo bảng trung gian ngoài ý muốn hoặc ghép hai @JoinColumn độc lập thành giả hai hướng.
+    mechanism: Chỉ phía sở hữu giữ khóa ngoại và được Hibernate đọc khi sinh INSERT/UPDATE cột FK; phía mappedBy chỉ phản chiếu nghịch đảo bằng tên thuộc tính Java nên cả hai phía cần helper đồng bộ trạng thái in-memory.
+    applicationValue: Giúp thiết kế quan hệ @ManyToOne và @OneToOne đơn hướng gọn nhẹ làm mặc định, chỉ mở hai hướng khi thật sự cần và kiểm chứng cột FK qua flush/clear.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Phân biệt quan hệ đơn hướng, hai hướng và phía sở hữu**
+
+      Bài học giúp bạn tách biệt rõ ba khái niệm hay bị đánh đồng trong ánh xạ quan hệ JPA: bản số lượng (`@ManyToOne`, `@OneToOne`), hướng điều hướng trong Java và phía sở hữu khóa ngoại trong database. Qua đó bạn chọn đúng phía đặt `@JoinColumn` hay `mappedBy` và giữ nhất quán dữ liệu cả trong bộ nhớ lẫn bảng quan hệ.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Hướng điều hướng và phía sở hữu khóa ngoại
+      1. Quan hệ đơn hướng và hai hướng khác nhau thế nào về điều hướng đối tượng trong Java so với cấu trúc khóa ngoại dưới database?
+      2. Trong quan hệ hai hướng `@OneToMany`/`@ManyToOne` hoặc `@OneToOne`, phía nào là phía sở hữu (`@JoinColumn`) và giá trị của `mappedBy` tham chiếu tới tên gì?
+      3. Vì sao chỉ gán quan hệ ở phía `mappedBy` mà không gán ở phía sở hữu lại khiến cột khóa ngoại trong database không được cập nhật?
+
+      ### Đồng bộ trạng thái và ranh giới thiết kế
+      1. Mối liên hệ giữa phía sở hữu quan hệ với aggregate root, `cascade`, `fetch` và `orphanRemoval` là gì — chúng có đồng nhất với nhau không?
+      2. Đặt `@JoinColumn` trên cả hai phía để giả lập quan hệ hai hướng hoặc không viết helper đồng bộ bộ nhớ sẽ gây ra hệ quả gì?
+      3. Tại sao cần tách riêng `equals`/`hashCode`, tuần tự hóa JSON khỏi quan hệ hai hướng và kiểm chứng khóa ngoại thực tế bằng `flush()` + `clear()` + truy vấn SQL?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Thiết kế đúng hướng và phía sở hữu | Ưu tiên `@ManyToOne` đơn hướng khi đủ dùng, đặt đúng `@JoinColumn` ở phía giữ FK và `mappedBy` đúng tên field Java |
+      | Đồng bộ hai phía an toàn | Viết được helper đồng bộ bộ nhớ khi chuyển chủ sở hữu và kiểm chứng giá trị FK thực tế sau `flush()`/`clear()` |
+      | Tránh nhầm lẫn kiến trúc và lỗi vòng lặp | Phân tách rạch ròi ownership khỏi cascade/aggregate root và tránh vòng lặp ở JSON, `toString`, `equals`/`hashCode` |
   - slug: singular-relationships-002
     title: Ánh xạ nhiều-một bằng @ManyToOne và @JoinColumn
     status: WRITTEN
@@ -2504,13 +2693,40 @@ menu:
   childs:
   - slug: collection-relationships-001
     title: Ánh xạ một-nhiều bằng @OneToMany
-    status: ""
+    status: WRITTEN
     difficult: BASIC
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Ánh xạ chuẩn @OneToMany hai hướng kết hợp @ManyToOne(fetch = LAZY), helper đồng bộ aggregate, phân biệt cascade với orphanRemoval và kiểm soát rủi ro N+1 hay phân trang.
+    problemSolved: Ngăn bảng trung gian ẩn hoặc câu UPDATE thừa từ @OneToMany đơn hướng, tránh mất dữ liệu con ngoài ý muốn, tránh lỗi cắt trang trong bộ nhớ khi JOIN FETCH collection và lỗi Set hashCode.
+    mechanism: Đặt @ManyToOne làm phía sở hữu khóa ngoại còn @OneToMany(mappedBy = ...) bọc collection với helper add/remove giữ đồng bộ hai đầu, kết hợp tách bước nạp hoặc @EntityGraph thay cho phân trang trực tiếp trên fetch join.
+    applicationValue: Xây dựng quan hệ cha-con theo aggregate bền vững trong domain model, hiểu rõ tác động của bulk DELETE so với ORM delete và ngăn chặn N+1 khi truy vấn danh sách.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Ánh xạ một-nhiều bằng @OneToMany**
+
+      Bài học hướng dẫn cách thiết kế quan hệ một-nhiều theo chuẩn thực tế với `@OneToMany` hai hướng phối hợp `@ManyToOne` làm phía sở hữu khóa ngoại. Bạn cũng sẽ phân biệt chính xác `CascadeType`, `orphanRemoval`, rủi ro khi truy vấn phân trang và điểm cần lưu ý với kiểu collection.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Mô hình hóa @OneToMany và quản lý vòng đời con
+      1. Tại sao quan hệ `@OneToMany` hai hướng với `@ManyToOne(fetch = FetchType.LAZY)` ở phía con thường được ưu tiên hơn `@OneToMany` đơn hướng?
+      2. `cascade = CascadeType.ALL` và `orphanRemoval = true` khác nhau ở điểm nào, và vì sao xóa phần tử khỏi collection với `orphanRemoval` đòi hỏi hiểu rõ ràng buộc `optional` / `NOT NULL` của khóa ngoại?
+      3. Khi viết `addLine`/`removeLine` và getter trả collection trên aggregate cha, cần làm gì để tránh sai lệch trạng thái giữa hai phía?
+
+      ### Truy vấn hiệu năng, kiểu collection và xóa hàng loạt
+      1. Khi gặp N+1 trên `@OneToMany`, `JOIN FETCH` hoặc `@EntityGraph` giải quyết ra sao và vì sao kết hợp trực tiếp với `Pageable` lại tiềm ẩn rủi ro cắt trang trong bộ nhớ?
+      2. `Set`, `List`, `@OrderBy` và `@OrderColumn` có tác động gì tới hành vi `equals`/`hashCode` và thứ tự phần tử khi entity chưa có ID?
+      3. Khác biệt về cascade và `orphanRemoval` giữa xóa qua `EntityManager`/`repository.delete()` với bulk JPQL DELETE hay `ON DELETE CASCADE` là gì?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Ánh xạ @OneToMany hai hướng chuẩn | Thiết kế đúng `mappedBy`, `@ManyToOne` lazy, helper đồng bộ hai phía và bảo vệ collection getter |
+      | Quản lý đúng cascade và orphanRemoval | Lựa chọn chính xác phạm vi lan truyền và hiểu tác động khi gỡ phần tử con hoặc chạy bulk delete |
+      | Tránh lỗi truy vấn và collection thường gặp | Không kết hợp phân trang với collection fetch join gây lỗi trang và giữ `equals`/`hashCode` an toàn trước khi persist |
   - slug: collection-relationships-002
     title: So sánh một-nhiều dùng khóa ngoại và bảng liên kết
     status: WRITTEN
@@ -2954,13 +3170,40 @@ menu:
       | Tích hợp auditing và kiểm thử | Cấu hình @EnableJpaAuditing kèm @DataJpaTest xác minh cột kế thừa và giá trị audit được lưu đúng |
   - slug: inheritance-003
     title: Chiến lược SINGLE_TABLE và cột phân biệt
-    status: ""
+    status: WRITTEN
     difficult: BASIC
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Ánh xạ cây kế thừa về một bảng bằng InheritanceType.SINGLE_TABLE, cấu hình @DiscriminatorColumn/@DiscriminatorValue ổn định, truy vấn đa hình TYPE/TREAT và kiểm soát ràng buộc cột con.
+    problemSolved: Tránh sai lệch dữ liệu khi tên class đổi mà thiếu @DiscriminatorValue tường minh, tránh lỗi NOT NULL trên cột thuộc tính của lớp con khác, hoặc làm bảng phình quá rộng thiếu kiểm soát toàn vẹn.
+    mechanism: Hibernate lưu toàn bộ lớp cha và lớp con vào chung một bảng kèm cột phân biệt để xác định kiểu thực thể; các cột riêng của từng lớp con phải nullable về vật lý và được bảo vệ tính hợp lệ bằng ràng buộc CHECK theo cột phân biệt.
+    applicationValue: Tối ưu truy vấn đa hình chỉ bằng một bảng không cần JOIN nhiều tầng, thiết kế repository đa hình hoặc theo subtype và đánh giá đúng thời điểm nên tách sang JOINED hay hợp thành.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Chiến lược SINGLE_TABLE và cột phân biệt**
+
+      Bài học hướng dẫn cách dùng chiến lược `InheritanceType.SINGLE_TABLE` trong JPA để gom hệ thống phân cấp thực thể về một bảng duy nhất cùng cột phân biệt. Bạn sẽ học cách giữ ổn định giá trị phân biệt, bù đắp tính nullable vật lý bằng ràng buộc `CHECK` và nhận diện ranh giới phù hợp của mô hình một bảng.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Cấu hình SINGLE_TABLE và cột phân biệt
+      1. `@Inheritance(strategy = InheritanceType.SINGLE_TABLE)`, `@DiscriminatorColumn` và `@DiscriminatorValue` phối hợp ra sao và giá trị mặc định khi không khai báo là gì?
+      2. Vì sao luôn nên khai báo tường minh `@DiscriminatorValue` bằng mã ổn định thay vì phụ thuộc tên class Java?
+      3. Tại sao cột riêng của từng lớp con trong bảng `SINGLE_TABLE` phải cho phép `NULL` ở mức cột và có thể dùng giải pháp nào ở database để vẫn giữ ràng buộc theo từng loại?
+
+      ### Truy vấn đa hình và đánh đổi kiến trúc
+      1. Có thể tổ chức repository dùng chung lớp cha kết hợp từ khóa JPQL `TYPE(...)` và `TREAT(...)` hay tách repository theo lớp con như thế nào?
+      2. Vì sao không nên ánh xạ cột phân biệt thành thuộc tính nghiệp vụ có thể ghi hoặc sửa trực tiếp cột này bằng SQL để đổi loại entity?
+      3. Khi hệ thống có thêm nhiều lớp con với nhiều cột riêng thưa thớt hoặc triển khai rolling deployment, đánh đổi của `SINGLE_TABLE` so với `JOINED` hay composition là gì?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Cấu hình kế thừa SINGLE_TABLE chuẩn | Khai báo đúng `@DiscriminatorColumn`, `@DiscriminatorValue` ổn định và không ánh xạ trùng cột phân biệt để ghi bừa bãi |
+      | Bảo vệ toàn vẹn dữ liệu bảng chung | Phối hợp nullable cột con trong JPA với ràng buộc `CHECK` có điều kiện theo `discriminator` trong migration |
+      | Truy vấn và đánh giá đánh đổi | Sử dụng được repository đa hình với `TYPE`/`TREAT` và nhận biết khi nào `SINGLE_TABLE` không còn phù hợp |
   - slug: inheritance-004
     title: Chiến lược JOINED và chi phí kết nối bảng
     status: WRITTEN
@@ -3194,13 +3437,40 @@ menu:
       | Làm việc an toàn với `save()` và rollback | Capture kết quả trả về từ `merge`/`save`, không dựa vào object cũ sau khi transaction rollback |
   - slug: entity-lifecycle-002
     title: Bộ nhớ đệm cấp một và định danh đối tượng trong PersistenceContext
-    status: ""
+    status: WRITTEN
     difficult: INTERMEDIATE
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Cơ chế Identity Map và bộ nhớ đệm cấp một (L1) theo từng PersistenceContext, hành vi EntityManager.find so với JPQL, dirty checking và kiểm soát dữ liệu cũ bằng flush/clear/refresh.
+    problemSolved: Tránh bất ngờ khi gọi find lặp lại trả về cùng tham chiếu dù dữ liệu chưa flush hoặc bị bulk query/phiên khác sửa, tránh rò rỉ bộ nhớ và hiểu sai vai trò kiểm tra tồn tại của contains().
+    mechanism: Mỗi PersistenceContext duy trì một bản đồ định danh (EntityKey -> managed instance) đảm bảo tham chiếu == duy nhất cho mỗi bản ghi trong phạm vi một transaction; JPQL vẫn chạy SQL nhưng trả lại instance đã managed trong context.
+    applicationValue: Giúp đồng bộ trạng thái context sau @Modifying/JDBC bằng flushAutomatically/clearAutomatically hoặc refresh, tránh dùng EntityManager sai thread và giải phóng context theo lô trong xử lý lớn.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Bộ nhớ đệm cấp một và định danh đối tượng trong PersistenceContext**
+
+      Bài học giải thích bản chất của bộ nhớ đệm cấp một (L1) như một Identity Map gắn liền với vòng đời `PersistenceContext` trong mỗi giao dịch. Bạn sẽ phân biệt cách `EntityManager.find()`, JPQL và `dirty checking` tương tác với instance đang quản lý, cũng như cách giữ trạng thái tươi và kiểm soát bộ nhớ khi xử lý nhiều dữ liệu.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Identity Map và L1 cache trong PersistenceContext
+      1. Cơ chế Identity Map của L1 cache bảo đảm điều gì về tham chiếu `==` khi gọi `findById` nhiều lần trong cùng một `PersistenceContext`?
+      2. Khi gọi JPQL hoặc derived query trên thực thể đang nằm sẵn trong `PersistenceContext`, Hibernate có bỏ qua câu SQL `SELECT` không và dữ liệu trả về lấy từ đâu?
+      3. L1 cache khác gì với `equals()`/`hashCode()` của Java và khác gì với Second-Level Cache hay Query Cache?
+
+      ### Kiểm soát đồng bộ trạng thái và bộ nhớ
+      1. Các lệnh `flush()`, `refresh()`, `detach()`, `clear()` và `contains()` tác động ra sao tới instance đang managed, và vì sao bulk update hay JDBC trực tiếp có thể làm context bị cũ?
+      2. Vì sao cần phối hợp `@Modifying(flushAutomatically = true, clearAutomatically = true)` và tại sao không bao giờ được chia sẻ một `EntityManager` hoặc managed entity qua nhiều thread?
+      3. Khi xử lý lô dữ liệu lớn, vì sao cần định kỳ `flush()` và `clear()` để tránh phình `PersistenceContext`?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Hiểu rõ Identity Map của L1 cache | Dự đoán đúng hành vi tham chiếu `==`, `dirty checking`, `find()` so với JPQL và không nhầm với L2 cache |
+      | Xử lý trạng thái cũ và vòng đời context | Sử dụng đúng `flush()`, `clear()`, `refresh()`, `merge()` và `@Modifying(flushAutomatically, clearAutomatically)` |
+      | Kiểm soát phạm vi và bộ nhớ EntityManager | Tôn trọng phạm vi thread/transaction của `PersistenceContext` và chủ động dọn context theo từng lô xử lý |
   - slug: entity-lifecycle-003
     title: persist, merge, remove, find và getReference
     status: WRITTEN
@@ -3565,13 +3835,40 @@ menu:
       | Kiểm soát đồng bộ và quan hệ | Phân tách rạch ròi `save`, `flush`, `commit`, chọn cascade phù hợp và bật `@Version` khi có cập nhật đồng thời |
   - slug: crud-operations-002
     title: Nhận diện Entity mới qua thuộc tính version, id và Persistable
-    status: ""
+    status: WRITTEN
     difficult: INTERMEDIATE
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: 'Thứ tự ưu tiên isNew() trong Spring Data JPA khi save() chọn persist hay merge: Persistable<ID>, thuộc tính @Version kiểu wrapper và kiểm tra id == null.'
+    problemSolved: Khắc phục câu SELECT dư thừa trước mỗi INSERT khi dùng UUID hoặc khóa gán sẵn, tránh bẫy dùng primitive long @Version mặc định bằng 0 và tránh nhầm lẫn vòng đời với merge().
+    mechanism: JpaEntityInformationSupport đánh giá Persistable.isNew() trước, tiếp theo kiểm tra wrapper @Version == null (bỏ qua primitive @Version), cuối cùng kiểm tra id == null để SimpleJpaRepository.save() gọi persist() hay merge().
+    applicationValue: Giúp triển khai Persistable đúng cách với @Transient + @PostPersist/@PostLoad hoặc chọn @Version wrapper phù hợp, kiểm chứng qua EntityInformation và tối ưu luồng chèn mới.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Nhận diện Entity mới qua thuộc tính version, id và Persistable**
+
+      Bài học phân tích cách Spring Data JPA quyết định một entity là mới hay đã tồn tại khi gọi `repository.save()`, từ đó chọn `EntityManager.persist()` hay `EntityManager.merge()`. Bạn sẽ nắm thứ tự ưu tiên giữa `Persistable`, `@Version` và `@Id`, đồng thời xử lý đúng các entity có khóa gán sẵn như UUID hay natural key.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Thứ tự ưu tiên nhận diện entity mới
+      1. Spring Data JPA kiểm tra điều kiện nào trước khi đánh giá một entity là mới: `@Id`, `@Version` hay `Persistable`?
+      2. Vì sao khai báo `@Version` bằng kiểu nguyên thủy `long` lại không giúp phát hiện entity mới bằng nullability của version?
+      3. Khi entity dùng UUID tự gán hoặc natural key mà không có `@Version` hay `Persistable`, điều gì xảy ra bên trong `SimpleJpaRepository.save()` và SQL sinh ra?
+
+      ### Triển khai Persistable và xử lý vòng đời an toàn
+      1. Cần kết hợp `@Transient boolean newEntity`, `@PostPersist` và `@PostLoad` trong `Persistable` như thế nào để phản ánh đúng trạng thái sau khi lưu hoặc tải?
+      2. Tại sao `@PostPersist` chỉ báo đã insert/flush chứ chưa đồng nghĩa transaction đã commit, và cần chú ý gì tới instance trả về từ `merge()`?
+      3. Làm sao kiểm tra `JpaEntityInformationSupport.getEntityInformation()` để xác minh hành vi `isNew()` của entity?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Dự đoán đúng nhánh persist hay merge | Nắm chắc thứ tự kiểm tra `Persistable` -> non-primitive `@Version` -> `@Id` trong `SimpleJpaRepository.save()` |
+      | Triển khai đúng chiến lược cho ID gán sẵn | Chọn chuẩn giữa wrapper `@Version` và `Persistable<ID>` kèm `@Transient` + `@PostPersist`/`@PostLoad` để loại bỏ `SELECT` thừa |
+      | Chẩn đoán chính xác trạng thái entity | Kiểm tra được `EntityInformation.isNew()`, dùng đúng giá trị trả về của `save()` và không dùng `existsById` thay cho khóa duy nhất |
   - slug: crud-operations-003
     title: Cập nhật Entity managed mà không gọi save lặp lại
     status: WRITTEN
@@ -3942,13 +4239,40 @@ menu:
       | Nhận biết giới hạn biểu diễn | Xác định được lúc nào cần chuyển từ tên phương thức sang @Query hoặc Specification |
   - slug: derived-queries-002
     title: 'Query lookup strategy: CREATE, USE_DECLARED_QUERY và CREATE_IF_NOT_FOUND'
-    status: ""
+    status: WRITTEN
     difficult: INTERMEDIATE
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Cấu hình queryLookupStrategy trên @EnableJpaRepositories gồm CREATE, USE_DECLARED_QUERY và CREATE_IF_NOT_FOUND cùng thứ tự tìm truy vấn khai báo sẵn.
+    problemSolved: Tránh hiểu nhầm chiến lược mặc định tự fallback sang derived query khi câu @Query viết sai JPQL, hoặc bất ngờ khi chế độ CREATE bỏ qua hoàn toàn @Query và @NamedQuery.
+    mechanism: 'JpaQueryLookupStrategy giải quyết nguồn định nghĩa truy vấn lúc khởi tạo proxy: CREATE chỉ parse PartTree; USE_DECLARED_QUERY bắt buộc tìm từ @Query, @NamedQuery, orm.xml hay properties; CREATE_IF_NOT_FOUND chỉ fallback khi không có truy vấn khai báo nào.'
+    applicationValue: Giúp đội ngũ siết kỷ luật kiểm soát truy vấn bằng USE_DECLARED_QUERY khi cần hoặc chẩn đoán đúng xung đột tên phương thức với @Query trong hệ thống lớn.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Query lookup strategy: CREATE, USE_DECLARED_QUERY và CREATE_IF_NOT_FOUND**
+
+      Bài học làm rõ cách Spring Data JPA quyết định nguồn định nghĩa truy vấn cho các phương thức khai báo trong repository thông qua `queryLookupStrategy`. Bạn sẽ phân biệt ba chế độ `CREATE`, `USE_DECLARED_QUERY` và `CREATE_IF_NOT_FOUND`, thứ tự tra cứu truy vấn khai báo sẵn và cách kiểm chứng bằng test.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Ba chế độ queryLookupStrategy và phạm vi áp dụng
+      1. Ba giá trị `CREATE`, `USE_DECLARED_QUERY` và `CREATE_IF_NOT_FOUND` (mặc định) khác nhau như thế nào khi phương thức có hoặc không có `@Query`?
+      2. Dưới chiến lược `CREATE_IF_NOT_FOUND`, nếu một `@Query` bị lỗi cú pháp JPQL hoặc sai tên thuộc tính, Spring Data JPA có tự quay về parse tên phương thức hay báo lỗi khởi động?
+      3. Những phương thức nào của repository (như CRUD trong `SimpleJpaRepository` hoặc custom fragment) đi đường riêng mà không phụ thuộc vào `queryLookupStrategy`?
+
+      ### Nguồn truy vấn khai báo, bootstrap và kiểm chứng
+      1. Ngoài `@Query`, Spring Data JPA còn tìm truy vấn khai báo sẵn ở đâu (`@NamedQuery`, `orm.xml`, `jpa-named-queries.properties`)?
+      2. Tác động thực tế khi chuyển sang `CREATE` trên một repository đang có `@Query` trùng tên phương thức nhưng khác điều kiện lọc là gì?
+      3. `queryLookupStrategy` khác gì với `bootstrapMode` (`DEFAULT`, `LAZY`, `DEFERRED`), và làm sao kiểm thử sự khác biệt bằng `JpaRepositoryFactory`?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Hiểu rõ cơ chế định vị truy vấn | Phân biệt chính xác hành vi khởi động và thực thi của `CREATE`, `USE_DECLARED_QUERY` và `CREATE_IF_NOT_FOUND` |
+      | Tránh hiểu nhầm fallback và xung đột | Nắm rõ việc không fallback khi `@Query` lỗi và rủi ro `CREATE` bỏ qua `@Query` gắn trên method |
+      | Cấu hình và kiểm thử chiến lược đúng | Thiết lập được `queryLookupStrategy` trên `@EnableJpaRepositories` và kiểm chứng với `@DataJpaTest` / `JpaRepositoryFactory` |
   - slug: derived-queries-003
     title: Duyệt thuộc tính lồng nhau và phân giải tên bằng dấu gạch dưới
     status: WRITTEN
@@ -4365,13 +4689,40 @@ menu:
       | Kiểm chứng hai loại định danh | Viết test @DataJpaTest tạo khóa chính và mã ngoài khác nhau để xác nhận từng method chạy đúng |
   - slug: derived-queries-014
     title: Nhận biết tên phương thức quá dài và thời điểm chuyển cách truy vấn
-    status: ""
+    status: WRITTEN
     difficult: ADVANCED
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Các dấu hiệu vượt ngưỡng của derived query (độ ưu tiên AND/OR, nhiều tham số tùy chọn cùng kiểu, duyệt nhiều quan hệ, kiểm soát fetch/projection) và lộ trình chuyển sang @Query hoặc Specification.
+    problemSolved: Ngăn lỗi rò rỉ dữ liệu đa tenant do thứ tự ưu tiên AND/OR trong PartTree, lỗi truyền nhầm thứ tự tham số cùng kiểu và các tên hàm dài khó bảo trì.
+    mechanism: PartTree tách nhánh OR ở cấp ngoài rồi nhóm AND ở bên trong từng nhánh nên findByTenantIdAndStatusOrPriority hoạt động như (tenantId AND status) OR priority; khi truy vấn cần lọc động hay tùy biến SQL cần chuyển sang @Query hoặc Specification<T>.
+    applicationValue: Cung cấp ma trận chọn cơ chế truy vấn rõ ràng và danh sách các bẫy hay gặp khi refactor (Between vs nửa khoảng, escape LIKE, null so sánh IS NULL, tie-breaker Sort).
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Nhận biết tên phương thức quá dài và thời điểm chuyển cách truy vấn**
+
+      Bài học cung cấp tiêu chí kỹ thuật để nhận diện khi nào derived query đã vượt quá giới hạn an toàn, không chỉ dựa vào độ dài ký tự. Bạn sẽ học cách phát hiện bẫy ưu tiên `AND`/`OR`, chọn đúng điểm chuyển sang `@Query` JPQL, `Specification` hoặc custom fragment, và tránh sai lệch ngữ nghĩa khi refactor.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Tín hiệu quá tải và bẫy ưu tiên AND/OR
+      1. Vì sao tên method `findByTenantIdAndStatusOrPriority(...)` lại tiềm ẩn lỗ hổng rò rỉ dữ liệu giữa các tenant trong `PartTree`?
+      2. Ngoài số ký tự dài, những tín hiệu kỹ thuật nào (lọc tùy chọn động, nhiều tham số cùng kiểu, duyệt sâu quan hệ, tổng hợp hay fetch join) cho thấy đã đến lúc dừng dùng derived query?
+      3. Sự khác nhau về rủi ro giữa việc phải bảo trì hàng loạt method theo tổ hợp tham số so với dùng truy vấn tường minh là gì?
+
+      ### Chuyển đổi cơ chế truy vấn và bẫy khi refactor
+      1. Khi nào nên chuyển sang `@Query` JPQL, khi nào dùng `Specification<T>` / Criteria API và khi nào cần custom fragment hoặc native query?
+      2. Khi viết lại một derived query sang `@Query`, cần lưu ý gì với `Between` so với nửa khoảng `>=` / `<`, `IS NULL` so với bỏ qua điều kiện, escape ký tự `%`/`_` và tie-breaker `Sort`?
+      3. Làm sao viết test kiểm chứng truy vấn mới giữ nguyên hợp đồng đa tenant và giá trị biên sau khi refactor?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Nhận diện đúng ngưỡng derived query | Phát hiện sớm rủi ro ưu tiên `AND`/`OR`, trùng kiểu tham số và độ phức tạp lọc động vượt khả năng derived query |
+      | Chuyển đúng cơ chế truy vấn | Ánh xạ chuẩn truy vấn cố định sang `@Query`, bộ lọc động sang `Specification` và trường hợp đặc thù sang fragment/native |
+      | Refactor bảo toàn ngữ nghĩa | Tránh được sai lệch biên thời gian `Between`, xử lý `null`, `LIKE` wildcard và kiểm chứng bằng bài test biên đa tenant |
 - slug: jpql
   title: JPQL
   childs:
@@ -5511,13 +5862,40 @@ menu:
   childs:
   - slug: parameters-and-results-001
     title: Ràng buộc tham số theo vị trí và theo tên với @Param
-    status: ""
+    status: WRITTEN
     difficult: BASIC
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Ràng buộc giá trị tham số an toàn bằng ?1/?2 theo vị trí và :name kết hợp @Param("name") theo tên, giới hạn bind cấu trúc truy vấn, tập rỗng IN và escape LIKE.
+    problemSolved: Ngăn lỗ hổng SQL/JPQL injection do nối chuỗi, tránh lỗi binding khi thiếu cờ biên dịch -parameters, tránh nhầm thứ tự tham số cùng kiểu và lỗi câu lệnh IN () rỗng.
+    mechanism: JPA/Spring Data chỉ cho phép bind tham số dữ liệu ở phía JDBC PreparedStatement (không bind tên bảng/cột/ORDER BY); named parameter kết hợp @Param("...") giải quyết ánh xạ ổn định qua tên thay vì chỉ số vị trí.
+    applicationValue: Chuẩn hóa cách viết @Query an toàn cùng kiểm tra tập rỗng ở tầng service, xử lý wildcard LIKE tường minh và truyền Pageable/Sort đúng hợp đồng.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Ràng buộc tham số theo vị trí và theo tên với @Param**
+
+      Bài học hướng dẫn cách truyền tham số vào truy vấn `@Query` một cách an toàn và dễ bảo trì bằng tham số vị trí (`?1`) và tham số tên (`:name` kèm `@Param`). Bạn cũng nắm được những gì không thể bind qua tham số, cách xử lý tập `IN` rỗng, ký tự wildcard trong `LIKE` và tham số đặc biệt `Pageable`/`Sort`.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Tham số vị trí vs tham số tên với @Param
+      1. Khác biệt chính về khả năng bảo trì và nguy cơ đổi thứ tự tham số giữa `?1, ?2` và `:name` kết hợp `@Param("name")` là gì?
+      2. Tại sao vẫn nên khai báo `@Param` tường minh ngay cả khi dùng tham số theo tên thay vì phụ thuộc vào cờ biên dịch `-parameters`?
+      3. Vì sao không thể dùng `:columnName` hay `?1` để truyền tên entity, tên bảng, tên cột hoặc hướng sắp xếp trong `ORDER BY`?
+
+      ### Xử lý giá trị biên và các tham số đặc biệt
+      1. Truyền `null` vào `:maxTotal` trong `WHERE (:maxTotal IS NULL OR o.total <= :maxTotal)` hoạt động thế nào về kế hoạch thực thi, và vì sao không tự bỏ điều kiện?
+      2. Điều gì có thể xảy ra giữa các RDBMS khi truyền danh sách rỗng vào `IN (:ids)`, cách phòng vệ đúng ở tầng service là gì, và escape `%`/`_` trong `LIKE` như thế nào?
+      3. `Pageable` và `Sort` có gắn `@Param` không, và khi làm việc với `nativeQuery = true` có điểm khác biệt nào về tính khả chuyển?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Bind tham số chuẩn và an toàn | Sử dụng nhất quán named parameters kèm `@Param` cho `@Query`, tuyệt đối không nối chuỗi input vào SQL/JPQL |
+      | Xử lý đúng các trường hợp biên | Chặn tập `IN` rỗng ở service, escape ký tự wildcard `LIKE ... ESCAPE '!'` và phân biệt null trong SQL với predicate động |
+      | Phối hợp Pageable và kiểm thử biên | Truyền đúng `Pageable`/`Sort` không gắn `@Param` và viết test phát hiện tráo tham số hay dấu nháy đơn |
   - slug: parameters-and-results-002
     title: Biểu thức giá trị trong @Query và biến entityName
     status: WRITTEN
@@ -5808,13 +6186,40 @@ menu:
       | Bảo vệ tính duy nhất đầu-cuối | Kết hợp `UNIQUE` constraint ở DB cho khóa nghiệp vụ và kiểm thử đầy đủ cả ba kịch bản 0, 1, nhiều dòng trong `@DataJpaTest`. |
   - slug: parameters-and-results-010
     title: Lựa chọn kiểu trả về theo mục đích sử dụng và chi phí truy vấn
-    status: ""
+    status: WRITTEN
     difficult: ADVANCED
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Khung 4 câu hỏi lựa chọn kiểu trả về repository (Optional<T>, boolean exists, long count, List<T>, Page<T>, Slice<T>, Window<T>, Stream<T>, projection/DTO) theo bản số lượng, siêu dữ liệu và chi phí thực thi.
+    problemSolved: Tránh tải cả entity hay đếm tổng bảng hàng triệu dòng không cần thiết, tránh lỗi IncorrectResultSizeDataAccessException với Optional<T>, tránh hết kết nối/rò rỉ Stream<T> ngoài transaction và cắt trang trong bộ nhớ.
+    mechanism: 'Mỗi kiểu trả về quyết định hợp đồng SQL và bộ nhớ khác nhau: Page<T> chạy thêm count query (tối ưu qua PageableExecutionUtils), Slice<T> đọc N+1 dòng nhưng vẫn chịu offset, Window<T> dùng keyset seek, còn Stream<T> giữ cursor mở trong transaction.'
+    applicationValue: Giúp tối ưu hóa thông lượng API phân trang, chọn đúng DTO/projection cho luồng chỉ đọc và thiết kế xuất dữ liệu khối lượng lớn theo keyset hoặc Stream an toàn.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Lựa chọn kiểu trả về theo mục đích sử dụng và chi phí truy vấn**
+
+      Bài học trang bị khung ra quyết định gồm bốn câu hỏi để chọn đúng kiểu trả về cho từng phương thức repository dựa trên nhu cầu nghiệp vụ và chi phí thực tế từ database tới JVM. Bạn sẽ phân biệt chi phí của `Optional`, `exists`, `count`, `List`, `Page`, `Slice`, `Window` và `Stream`, cũng như lựa chọn giữa entity và DTO.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Khung 4 câu hỏi và nhóm đơn trị / tồn tại
+      1. Bốn tiêu chí (số lượng bản ghi, siêu dữ liệu cần kèm, hình dạng phần tử và vòng đời tài nguyên) dẫn tới việc chọn kiểu trả về nào?
+      2. Khi nào nên dùng `Optional<T>`, `boolean existsBy...` hay `long countBy...`, và vì sao `Optional<T>` ném `IncorrectResultSizeDataAccessException` nếu dữ liệu không duy nhất?
+      3. Khác biệt về chi phí tải entity với `PersistenceContext` so với interface projection hay DTO constructor ở các màn hình chỉ đọc là gì?
+
+      ### Phân trang, keyset scrolling và Stream<T>
+      1. `Page<T>`, `Slice<T>` và `Window<T>` (với `ScrollPosition.keyset()`) khác nhau ra sao về câu query `COUNT`, chi phí `OFFSET` sâu và nút chuyển trang?
+      2. Khi dùng `Stream<T>` để duyệt tập dữ liệu lớn, vì sao bắt buộc tiêu thụ trong `@Transactional(readOnly = true)` kèm `try-with-resources`, và driver có thể giữ buffer như thế nào?
+      3. Vì sao kết hợp phân trang với `JOIN FETCH` collection hoặc chọn `CompletableFuture`/`Flux` trên JDBC blocking dễ gây phản tác dụng?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Chọn đúng kiểu trả về theo nghiệp vụ | Áp dụng khung 4 câu hỏi để chọn chuẩn `Optional`, `exists`, `List`, `Page`, `Slice`, `Window` hoặc `Stream` |
+      | Tối ưu chi phí DB và PersistenceContext | Tránh `count` thừa bằng `Slice`/`PageableExecutionUtils`, chuyển deep-offset sang `Window` keyset và dùng DTO cho luồng đọc |
+      | Quản lý an toàn vòng đời Stream và phân trang | Tiêu thụ `Stream<T>` trong transaction kèm đóng stream, không trộn phân trang với collection fetch join |
 - slug: projections-and-dtos
   title: Projection và DTO
   childs:
@@ -6075,13 +6480,40 @@ menu:
       | Kiểm thử toàn diện record DTO | Viết `@DataJpaTest` xác nhận constructor order, giá trị `null`, aggregate, `Page` count và SQL sinh ra |
   - slug: projections-and-dtos-008
     title: Projection động với tham số Class<T>
-    status: ""
+    status: WRITTEN
     difficult: INTERMEDIATE
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Khai báo một phương thức repository dùng chung với tham số Class<T> để bên gọi chọn hình dạng trả về lúc chạy (closed interface, record/DTO hoặc entity) kèm kiểm soát danh sách cho phép.
+    problemSolved: Tránh nhân bản nhiều phương thức repository trùng điều kiện lọc chỉ vì khác góc nhìn trả về, đồng thời ngăn lỗ hổng lộ dữ liệu nhạy cảm nếu để client truyền tên class tùy ý.
+    mechanism: Spring Data JPA dùng Class<T> vừa làm type-witness generic vừa đưa vào ReturnedType của proxy truy vấn để chọn chiến lược trích xuất cột cho derived query, song câu @Query JPQL select new hay native SQL vẫn bị ràng buộc bởi cấu trúc query gốc.
+    applicationValue: Tái sử dụng hợp lý cùng một truy vấn cho nhiều nhu cầu đọc trong service với allowlist chặt chẽ và kiểm thử bảo đảm không mất tối ưu cột hay sinh N+1 ngoài ý muốn.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Projection động với tham số Class<T>**
+
+      Bài học hướng dẫn cách dùng tham số `Class<T>` trong repository để tái sử dụng một điều kiện lọc cho nhiều kiểu kết quả khác nhau lúc gọi hàm. Bạn sẽ hiểu rõ giới hạn tối ưu của `@Query`, open hay nested projection, và cách thiết lập allowlist bảo mật ở ranh giới service thay vì tin dữ liệu đầu vào từ client.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Cơ chế hoạt động và giới hạn tối ưu của Class<T>
+      1. Chữ ký `<T> List<T> findBy...(..., Class<T> type)` hoạt động ra sao để hỗ trợ đồng thời closed interface projection, class/record DTO (`@PersistenceCreator`) và entity đầy đủ?
+      2. Khi dùng `Class<T>` với `@Query` viết `SELECT new ...`, open projection (SpEL) hoặc nested projection, Spring Data có tự thu hẹp cột hay dễ phát sinh JOIN/N+1 ẩn không?
+      3. Yêu cầu đối với native SQL khi kết hợp projection động là gì?
+
+      ### Kiểm soát bảo mật và tổ chức thiết kế
+      1. Vì sao không bao giờ được ánh xạ trực tiếp tham số chuỗi từ HTTP request sang `Class.forName` hoặc truyền thẳng cho `Class<T>`, và cần kiểm soát bằng allowlist ở `@Service` ra sao?
+      2. Khi làm việc với `Page<T>` kết hợp `Class<T>`, cần chú ý gì về truy vấn đếm và điều kiện `Sort`?
+      3. Khi nào một truy vấn dùng `Class<T>` gọn hơn và khi nào nên tách thành phương thức repository riêng biệt?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Triển khai chuẩn dynamic projection | Khai báo đúng phương thức `<T>` nhận `Class<T>` và chọn đúng kiểu closed interface hoặc record/DTO không làm chậm truy vấn |
+      | Bảo vệ ranh giới dữ liệu an toàn | Áp dụng enum/allowlist ở tầng service để chọn kiểu projection hợp lệ, ngăn client truy cập dữ liệu ngoài quyền |
+      | Nhận diện ranh giới @Query và nested | Biết khi nào nên tách method riêng với `@Query` thay cho dynamic projection và kiểm chứng qua test đa tenant |
   - slug: projections-and-dtos-009
     title: Projection cho truy vấn theo tên, JPQL và native SQL
     status: WRITTEN
@@ -8303,40 +8735,148 @@ menu:
       | Tối ưu đầu ra và kiểm thử đầy đủ | Áp dụng DTO constructor projection khi chỉ cần vài cột và viết `@DataJpaTest` kiểm chứng filter, count, sort và wildcard |
   - slug: custom-repositories-007
     title: Tùy chỉnh lớp Repository cơ sở và repositoryBaseClass
-    status: ""
+    status: WRITTEN
     difficult: INTERMEDIATE
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Tạo interface @NoRepositoryBean dùng chung kết hợp lớp kế thừa SimpleJpaRepository<T, ID> và đăng ký qua @EnableJpaRepositories(repositoryBaseClass = ...).
+    problemSolved: Giải quyết nhu cầu áp dụng hành vi chung cho toàn bộ repository (như persistNew hoặc soft-filter dùng chung) mà không phải lặp lại custom fragment ở từng interface riêng lẻ.
+    mechanism: JpaRepositoryFactory khởi tạo lớp repositoryBaseClass bằng đúng constructor chuẩn (JpaEntityInformation<T, ?>, EntityManager) thay cho SimpleJpaRepository mặc định trên toàn scope của @EnableJpaRepositories.
+    applicationValue: Giúp chuẩn hóa tiện ích persistence dùng chung an toàn, phân biệt rõ phạm vi ảnh hưởng đa DataSource và tránh bẫy ghi đè save()/delete() trên diện rộng.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Tùy chỉnh lớp Repository cơ sở và repositoryBaseClass**
+
+      Bài học hướng dẫn cách thay thế `SimpleJpaRepository` bằng một lớp cơ sở tùy biến thông qua `repositoryBaseClass` khi cần bổ sung hành vi chuẩn cho mọi repository trong ứng dụng. Bạn sẽ nắm đúng hợp đồng constructor, cách giới hạn phạm vi cấu hình và rủi ro nếu ghi đè phương thức CRUD mặc định.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Hợp đồng kế thừa và đăng ký repositoryBaseClass
+      1. Khi tạo cặp `BaseRepository<T, ID>` và `JpaBaseRepository<T, ID>`, vì sao bắt buộc gắn `@NoRepositoryBean` cho interface cơ sở?
+      2. Lớp kế thừa `SimpleJpaRepository<T, ID>` phải tuân thủ chữ ký constructor nào và vì sao không thể tùy tiện inject thêm các Spring bean khác vào constructor đó?
+      3. `@EnableJpaRepositories(repositoryBaseClass = ...)` khác gì với `repositoryImplementationPostfix`, và cần cấu hình thế nào khi dự án có nhiều Persistence Unit?
+
+      ### An toàn mở rộng và kiểm thử proxy
+      1. Vì sao việc ghi đè trực tiếp `save()`, `findById()` hay `delete()` trong lớp cơ sở lại tiềm ẩn rủi ro toàn cục so với việc thêm phương thức rõ nghĩa như `persistNew(...)`?
+      2. Khi nào nên chọn `repositoryBaseClass` thay vì viết một custom fragment dùng lại có chọn lọc?
+      3. Làm sao kiểm thử bảo đảm mọi repository trong cấu hình thực sự dùng proxy bọc lớp cơ sở tùy biến?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Thiết kế đúng cặp BaseRepository | Gắn `@NoRepositoryBean` cho interface chung và cài đặt lớp kế thừa `SimpleJpaRepository` với constructor `(JpaEntityInformation, EntityManager)` |
+      | Đăng ký phạm vi cấu hình chính xác | Cấu hình `@EnableJpaRepositories(basePackageClasses, repositoryBaseClass)` tách biệt rõ theo từng Persistence Unit nếu có nhiều DB |
+      | Chọn đúng phương án mở rộng an toàn | Ưu tiên thêm phương thức tường minh thay vì âm thầm thay đổi hành vi CRUD chuẩn và xác minh qua test |
   - slug: custom-repositories-008
     title: Phân biệt default method, fragment và dịch vụ nghiệp vụ
-    status: ""
+    status: WRITTEN
     difficult: BASIC
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Phân định ranh giới kiến trúc giữa interface default method (tiện ích ngắn trên hợp đồng repository), custom fragment (*Impl dùng EntityManager) và @Service nghiệp vụ điều phối transaction.
+    problemSolved: Ngăn tình trạng nhồi logic nghiệp vụ nhiều aggregate vào repository, tiêm ngược repository chính gây phụ thuộc vòng vào fragment, hoặc gọi mạng và vòng lặp findById trong default method.
+    mechanism: Default method chỉ ghép các phương thức có sẵn trên chính interface mà không có DI hay @Transactional riêng; fragment nhận @PersistenceContext EntityManager cho truy vấn/Criteria tùy biến; còn @Service điều phối toàn bộ unit-of-work và quy tắc miền.
+    applicationValue: Giúp kiến trúc tầng dữ liệu và nghiệp vụ rõ ràng, kiểm thử từng lớp đúng phạm vi (unit test miền, slice test fragment, integration test service không transaction giả).
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Phân biệt default method, fragment và dịch vụ nghiệp vụ**
+
+      Bài học xác lập ranh giới trách nhiệm giữa ba nơi hay bị đặt nhầm mã trong dự án Spring Data JPA: `default` method trên repository interface, custom repository fragment và lớp `@Service` nghiệp vụ. Việc phân tách đúng giúp giảm phụ thuộc vòng, giữ transaction ở đúng tầng và dễ kiểm thử.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Ranh giới trách nhiệm giữa 3 thành phần
+      1. Interface `default` method (như `getRequiredById`) phù hợp cho loại logic nào và có hạn chế gì về dependency injection hay `@Transactional`?
+      2. Custom repository fragment (`...Impl` với `@PersistenceContext EntityManager`) giải quyết những bài toán gì mà derived query hay `@Query` không đáp ứng gọn?
+      3. Tại sao quy tắc điều phối nhiều repository, chuyển trạng thái domain entity và ranh giới `@Transactional` phải nằm ở `@Service` cùng domain model?
+
+      ### Phản mẫu cần tránh và chiến lược kiểm thử
+      1. Điều gì xảy ra nếu inject ngược owning repository vào trong class fragment hoặc dùng vòng lặp `findById` trong `default` method?
+      2. Vì sao không được đặt lời gọi HTTP hay side-effect bên ngoài vào fragment hoặc lạm dụng self-invocation?
+      3. Cần kiểm thử đơn vị nghiệp vụ, kiểm thử fragment có `@Transactional(readOnly = true)` và kiểm thử service với ranh giới giao dịch thực tế như thế nào?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Đặt mã nguồn đúng tầng kiến trúc | Dùng `default` method cho helper hợp đồng ngắn, fragment cho truy vấn JPA/Criteria phức tạp và `@Service`/domain cho use-case |
+      | Tránh phản mẫu trong repository | Không đưa logic đa aggregate, gọi API ngoài hoặc inject ngược repository chính vào fragment |
+      | Kiểm thử đúng phạm vi từng tầng | Phối hợp unit test domain, `@DataJpaTest` cho fragment và test không mở sẵn transaction để xác minh `@Transactional` |
   - slug: custom-repositories-009
     title: Phối hợp JPA với JDBC cho thao tác đặc thù trong cùng giao dịch
-    status: ""
+    status: WRITTEN
     difficult: ADVANCED
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Phối hợp JPA EntityManager và JdbcTemplate dùng chung DataSource với JpaTransactionManager trên cùng luồng, đồng bộ hai chiều bằng flush() trước JDBC và refresh()/clear() sau JDBC.
+    problemSolved: Tránh lỗi JDBC không thấy dữ liệu JPA vừa ghi chưa flush, JPA đọc lại state cũ từ L1 cache sau khi JDBC đã cập nhật, hoặc tách transaction ngầm làm hỏng tính nguyên tử.
+    mechanism: JpaTransactionManager gắn kết nối JDBC của EntityManager vào TransactionSynchronizationManager để JdbcTemplate chia sẻ cùng transaction qua HibernateJpaDialect; tuy nhiên JDBC đi thẳng SQL nên bỏ qua PersistenceContext, auditing, @Version và callback JPA.
+    applicationValue: Cho phép tận dụng SQL/JDBC đặc thù cho thao tác lô hoặc cập nhật tối ưu mà vẫn cùng commit hoặc cùng rollback nguyên tử với luồng JPA, có test TransactionTemplate chứng minh.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Phối hợp JPA với JDBC cho thao tác đặc thù trong cùng giao dịch**
+
+      Bài học hướng dẫn cách dùng song song JPA và `JdbcTemplate` trong cùng một giao dịch khi một số thao tác đặc thù cần kiểm soát SQL trực tiếp. Bạn sẽ nắm điều kiện chia sẻ kết nối qua `JpaTransactionManager`, quy tắc đồng bộ hai chiều `flush()` – `refresh()` và các cơ chế JPA mà JDBC sẽ bỏ qua.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Điều kiện chia sẻ giao dịch và đồng bộ hai chiều
+      1. `JpaTransactionManager`, `HibernateJpaDialect` và `JdbcTemplate` cần cấu hình ra sao để dùng chung một kết nối và giao dịch vật lý, và những gì (như `REQUIRES_NEW`, `@Async`, `DriverManager` hay `JdbcTransactionManager` riêng) sẽ phá vỡ sự chia sẻ đó?
+      2. Tại sao phải gọi `entityManager.flush()` trước khi `JdbcTemplate` đọc hoặc cập nhật trên cùng bản ghi?
+      3. Sau khi `JdbcTemplate` cập nhật cột dữ liệu và tăng `version`, tại sao cần `entityManager.refresh(...)` hoặc `clear()` rồi tải lại nếu muốn JPA thấy giá trị mới?
+
+      ### Những thứ JDBC bỏ qua và kiểm chứng nguyên tử
+      1. Thao tác qua `JdbcTemplate` bỏ qua những cơ chế nào của JPA (`@PreUpdate`, auditing, kiểm tra `@Version` tự động, L2 cache)?
+      2. Khi JDBC cập nhật một bảng có `@Version`, cần xử lý cột `version` trong SQL như thế nào?
+      3. Làm sao viết integration test dùng `TransactionTemplate` (bên ngoài transaction tự rollback của test) để chứng minh JPA và JDBC cùng commit khi thành công và cùng rollback khi thất bại?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Chia sẻ đúng một transaction JPA-JDBC | Dùng chung một `DataSource` với `JpaTransactionManager` trên cùng thread và không trộn `REQUIRES_NEW`/`@Async` làm tách kết nối |
+      | Đồng bộ PersistenceContext hai chiều | Luôn `flush()` trước ghi JDBC và `refresh()`/`clear()` sau ghi JDBC kèm cập nhật thủ công `@Version`/audit khi cần |
+      | Kiểm chứng tính nguyên tử | Thiết lập test `Propagation.NOT_SUPPORTED` + `TransactionTemplate` chứng minh commit và rollback đồng thời |
   - slug: custom-repositories-010
     title: Kiểm thử fragment và bảo đảm cấu hình được áp dụng
-    status: ""
+    status: WRITTEN
     difficult: INTERMEDIATE
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Kiểm thử đa tầng cho custom fragment (unit test logic, @DataJpaTest nhập @EnableJpaRepositories tùy biến, test không bọc @Transactional để bắt thiếu transaction, @SpringBootTest đa nguồn dữ liệu).
+    problemSolved: Loại bỏ các bài test 'xanh giả' do unit test mock không kiểm tra wiring, do @DataJpaTest bỏ qua lớp cấu hình @EnableJpaRepositories sản xuất, hoặc do transaction mặc định của JUnit che lấp việc fragment thiếu @Transactional.
+    mechanism: Nếu @DataJpaTest không import lớp @Configuration chứa @EnableJpaRepositories(repositoryImplementationPostfix=...), Spring Boot sẽ dùng hậu tố Impl mặc định thay vì cấu hình thật; còn @Transactional trên test method khiến thao tác fragment chạy nhờ transaction của test.
+    applicationValue: Xây dựng bộ kiểm thử phân tầng trung thực cho fragment, dùng @MockitoSpyBean không stub để xác minh định tuyến proxy thực tế và test dữ liệu sentinel tách biệt theo từng Persistence Unit.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Kiểm thử fragment và bảo đảm cấu hình được áp dụng**
+
+      Bài học hướng dẫn chiến lược kiểm thử trung thực cho custom repository fragment nhằm bảo đảm cả hành vi truy vấn lẫn cấu hình ghép nối trong thực tế đều hoạt động đúng. Bạn sẽ nhận diện các bài test "xanh giả" thường gặp khi dùng `@DataJpaTest` và biết cách kiểm chứng ở cấp slice và toàn ứng dụng.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Ba tầng kiểm thử và bẫy cấu hình ở @DataJpaTest
+      1. Unit test mock `EntityManager`, `@DataJpaTest` và `@SpringBootTest` kiểm chứng được điều gì và bỏ sót điều gì đối với custom fragment?
+      2. Khi ứng dụng dùng `@EnableJpaRepositories(repositoryImplementationPostfix = "Jpa")` ở một lớp `@Configuration` riêng, vì sao `@DataJpaTest` mặc định có thể không áp dụng cấu hình này nếu thiếu `@Import`?
+      3. Làm sao dùng `@MockitoSpyBean` mà không stub câu trả lời để xác nhận proxy Spring thực sự định tuyến đúng vào fragment cài đặt?
+
+      ### Tránh test xanh giả về transaction và đa Persistence Unit
+      1. Vì sao việc `@DataJpaTest` tự mở transaction bao quanh test method có thể che giấu lỗi fragment thiếu `@Transactional` khi chạy thật?
+      2. Kết hợp `@Transactional(propagation = Propagation.NOT_SUPPORTED)` với `TransactionTemplate` giúp kiểm chứng ranh giới transaction của fragment như thế nào?
+      3. Với hệ thống có nhiều `EntityManagerFactory` hoặc nhiều schema, làm sao dùng dữ liệu sentinel riêng biệt trong `@SpringBootTest` để khẳng định fragment gắn vào đúng database?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Phân biệt test thật và test xanh giả | Nhận ra giới hạn của mock unit test, slice test thiếu cấu hình và transaction test bao sẵn |
+      | Kiểm chứng wiring cấu hình thực tế | Import đúng `@Configuration` chứa `@EnableJpaRepositories` vào `@DataJpaTest` và dùng spy không stub + dữ liệu đa tenant/flush/clear |
+      | Xác minh transaction và đa DataSource | Kiểm thử fragment dưới `Propagation.NOT_SUPPORTED` và dùng sentinel tách biệt cho nhiều Persistence Unit trong `@SpringBootTest` |
 - slug: transactions
   title: Giao dịch
   childs:
@@ -8378,13 +8918,40 @@ menu:
       | Kiểm thử rollback toàn diện | Viết integration test chứng minh toàn bộ thay đổi qua nhiều Repository cùng rollback khi bước sau thất bại |
   - slug: transactions-002
     title: Giao dịch mặc định của CRUD và phương thức truy vấn tự khai báo
-    status: ""
+    status: WRITTEN
     difficult: BASIC
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Hành vi @Transactional mặc định của SimpleJpaRepository (@Transactional(readOnly=true) cấp lớp, @Transactional cho ghi) so với các derived query, @Query, @Modifying và default method tự khai báo.
+    problemSolved: Ngăn lỗi TransactionRequiredException khi gọi @Modifying ngoài transaction, tránh nhầm nhiều lần gọi save() là một giao dịch chung, và tránh hiểu nhầm SELECT chạy được nghĩa là có Spring transaction.
+    mechanism: SimpleJpaRepository gắn sẵn @Transactional(readOnly=true) ở lớp và @Transactional(readOnly=false) cho các hàm ghi CRUD chuẩn, nhưng các method tự khai báo trên interface không tự kế thừa metadata này trừ khi được gắn tường minh hoặc kế thừa từ @Transactional ngoài service.
+    applicationValue: Giúp đặt unit-of-work @Transactional chuẩn xác ở tầng @Service, biết cách @Override nâng timeout/isolation khi cần và kiểm chứng transaction thực sự qua Propagation.NOT_SUPPORTED.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Giao dịch mặc định của CRUD và phương thức truy vấn tự khai báo**
+
+      Bài học phân biệt rõ giao dịch mặc định có sẵn trên `SimpleJpaRepository` với các phương thức truy vấn do bạn tự khai báo trên repository interface. Qua đó bạn hiểu vì sao giao dịch phải được điều phối ở tầng service, khi nào phương thức tự khai báo cần `@Transactional` riêng và cách kiểm chứng chính xác.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Mặc định của SimpleJpaRepository và phương thức tự khai báo
+      1. `SimpleJpaRepository` khai báo `@Transactional` mặc định ở cấp lớp và cấp phương thức ghi như thế nào?
+      2. Derived query, `@Query` đọc, `@Modifying` ghi và `default` method tự viết trên repository interface có tự động được bọc Spring transaction khi gọi trực tiếp không?
+      3. Vì sao một truy vấn `SELECT` vẫn chạy được khi gọi ngoài service `@Transactional`, nhưng `@Modifying` cập nhật dữ liệu lại ném lỗi?
+
+      ### Tương tác với transaction bao ngoài và kiểm thử trung thực
+      1. Khi service đang mở `@Transactional(readOnly = true)` rồi gọi `repository.save()`, vì sao hành vi `REQUIRED` vẫn chạy trong giao dịch read-only của bên ngoài thay vì tự chuyển thành read-write?
+      2. Làm thế nào để ghi đè (`@Override`) cấu hình timeout hoặc `readOnly` trên phương thức CRUD có sẵn hoặc bảo đảm `Stream<T>` giữ kết nối tới lúc đọc xong?
+      3. Làm sao dùng `@Transactional(propagation = Propagation.NOT_SUPPORTED)` trong test để không bị giao dịch test che lấp ranh giới transaction thật của repository?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Phân biệt rõ phạm vi giao dịch mặc định | Nắm chắc phương thức nào kế thừa metadata từ `SimpleJpaRepository` và phương thức tự khai báo nào không có |
+      | Đặt ranh giới transaction chuẩn ở service | Bao bọc toàn bộ nghiệp vụ nhiều bước bằng `@Transactional` ở `@Service` thay vì phụ thuộc vào từng lời gọi repository rời rạc |
+      | Kiểm soát @Modifying, Stream và kiểm thử | Gắn ranh giới giao dịch đúng cho `@Modifying`/`Stream<T>` và viết test dưới `Propagation.NOT_SUPPORTED` |
   - slug: transactions-003
     title: Đặt @Transactional ở dịch vụ và phối hợp nhiều Repository
     status: WRITTEN
@@ -8423,13 +8990,40 @@ menu:
       | Kiểm chứng trạng thái sau lỗi | Viết integration test không bọc transaction ngoài để xác minh tất cả bảng liên quan đều rollback khi bước sau lỗi |
   - slug: transactions-004
     title: Cơ chế proxy, lời gọi nội bộ và tình huống giao dịch không hoạt động
-    status: ""
+    status: WRITTEN
     difficult: INTERMEDIATE
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Cơ chế Spring AOP proxy chặn lời gọi @Transactional từ bên ngoài bean, bẫy self-invocation qua this, khả năng hiển thị phương thức (private/final), @PostConstruct, đổi thread và nuốt ngoại lệ.
+    problemSolved: Khắc phục lỗi âm thầm mất REQUIRES_NEW hoặc mất ranh giới giao dịch khi gọi this.method(), tạo instance bằng new thay vì bean Spring, hoặc gặp UnexpectedRollbackException do nuốt lỗi từ inner bean.
+    mechanism: TransactionInterceptor chỉ chạy khi lời gọi đi qua proxy bên ngoài của Spring bean; tự gọi nội bộ this.method() đi thẳng vào target object nên bỏ qua interceptor (kể cả khi giữ lại transaction ngoài nếu caller đã mở).
+    applicationValue: Giúp thiết kế ranh giới @Transactional ở public entry point, tách bean cộng tác hoặc dùng TransactionTemplate, và chẩn đoán đúng bằng AopUtils cùng TransactionSynchronizationManager.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Cơ chế proxy, lời gọi nội bộ và tình huống giao dịch không hoạt động**
+
+      Bài học giải thích vì sao `@Transactional` đôi khi hoàn toàn không có tác dụng hoặc bỏ qua cấu hình propagation dù vẫn gắn trên method. Trọng tâm là cơ chế Spring AOP proxy, hiện tượng self-invocation qua `this` và những tình huống kiến trúc khác làm interceptor giao dịch bị bỏ qua.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Cơ chế proxy và bẫy self-invocation
+      1. Khi một bean được bọc bởi Spring AOP proxy, lời gọi từ bean khác khác gì với lời gọi nội bộ `this.method()` bên trong cùng lớp?
+      2. Khi `outer()` không có `@Transactional` gọi `this.inner()`, hay `outer()` đang mở transaction gọi `this.inner()` có `REQUIRES_NEW`, kết quả thực tế về giao dịch và rollback khác gì kỳ vọng?
+      3. Vì sao transaction mặc định của `SimpleJpaRepository` có thể che lấp lỗi `@Transactional` ở service không hoạt động và gây ra commit dở dang?
+
+      ### Các tình huống bỏ qua proxy và giải pháp kiến trúc
+      1. Những yếu tố nào khác khiến `@Transactional` không kích hoạt (`new Service()`, `private`/`final` method tùy loại proxy, `@PostConstruct`, `@Async`/chuyển thread, nhầm `transactionManager`)?
+      2. Nếu một bean con `REQUIRED` ném runtime exception rồi bean cha catch lại, vì sao vẫn phát sinh `UnexpectedRollbackException` lúc commit ngoài?
+      3. Khi nào nên đặt `@Transactional` ở public entry point, khi nào tách sang collaborator bean khác hoặc dùng `TransactionTemplate`, và kiểm chứng proxy bằng `AopUtils`/`TransactionSynchronizationManager` ra sao?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Giải thích chính xác hành vi AOP proxy | Phân tích đúng đường đi lời gọi qua proxy vs target trong mọi tình huống self-invocation và visibility |
+      | Phòng tránh mất hiệu lực @Transactional | Không gọi nội bộ để đổi propagation, không dùng `new` hay chuyển thread giữ nguyên context và không nuốt lỗi làm kẹt `rollback-only` |
+      | Thiết kế và chẩn đoán chuẩn | Tách collaborator bean hoặc dùng `TransactionTemplate` khi cần, kèm chẩn đoán bằng `AopUtils` và `TransactionSynchronizationManager` |
   - slug: transactions-005
     title: Propagation REQUIRED, REQUIRES_NEW và giới hạn NESTED với JPA
     status: WRITTEN
@@ -8469,31 +9063,112 @@ menu:
       | Kiểm thử tích hợp propagation | Viết test xác minh audit `REQUIRES_NEW` vẫn tồn tại khi cha rollback và xác nhận `UnexpectedRollbackException` với `REQUIRED` |
   - slug: transactions-006
     title: Isolation, hiện tượng đọc dữ liệu và khả năng hỗ trợ của cơ sở dữ liệu
-    status: ""
+    status: WRITTEN
     difficult: ADVANCED
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Hiện tượng đọc/cập nhật đồng thời (dirty read, non-repeatable read, phantom read, lost update, write skew), bản đồ hỗ trợ thực tế của PostgreSQL/MySQL/SQL Server/Oracle và giới hạn DefaultJpaDialect.
+    problemSolved: Phá bỏ lầm tưởng coi mức isolation ANSI trên @Transactional đảm bảo hành vi giống hệt giữa các CSDL, tránh lost update hoặc serialization failure không retry và tránh cache L1 che mất lỗi khi test.
+    mechanism: Mức ANSI chỉ là chặn dưới về hiện tượng đọc nên mỗi engine triển khai khác nhau (ví dụ PostgreSQL Repeatable Read dùng snapshot không thấy phantom nhưng vẫn có write skew, Serializable ép abort + retry); thêm nữa REQUIRED không nâng isolation của tx đang mở và DefaultJpaDialect từ chối non-default isolation.
+    applicationValue: Giúp chọn đúng kết hợp giữa isolation DB, locking hoặc cập nhật nguyên tử, thiết kế retry hữu hạn khi lỗi serialization và viết test đồng thời hai kết nối độc lập kiểm chứng.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Isolation, hiện tượng đọc dữ liệu và khả năng hỗ trợ của cơ sở dữ liệu**
+
+      Bài học đi sâu vào các hiện tượng bất thường khi giao dịch chạy đồng thời và sự khác biệt đáng kể trong cách từng hệ quản trị cơ sở dữ liệu thực thi mức `Isolation`. Bạn cũng sẽ biết giới hạn của `JpaDialect`, tương tác với `REQUIRED` và cách viết bài kiểm thử đồng thời hai kết nối chuẩn xác.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Hiện tượng đồng thời và khác biệt giữa các database
+      1. Phân biệt dirty read, non-repeatable read, phantom read với lost update và write skew — vì sao nâng lên `REPEATABLE_READ` không tự giải quyết mọi xung đột ghi?
+      2. Cách triển khai thực tế của PostgreSQL (READ_UNCOMMITTED = READ_COMMITTED, snapshot REPEATABLE_READ, SERIALIZABLE cần retry) khác gì với MySQL InnoDB, SQL Server (RCSI/SNAPSHOT) và Oracle?
+      3. Khi `SERIALIZABLE` hoặc `REPEATABLE_READ` trên PostgreSQL trả lỗi serialization/concurrent update, ứng dụng phải xử lý retry theo nguyên tắc nào?
+
+      ### Giới hạn Spring/JPA và kiểm thử đồng thời thực tế
+      1. Vì sao không thể dùng `@Transactional(isolation = ...)` trên hàm `REQUIRED` bên trong để nâng mức cô lập của một transaction cha đã mở, và `DefaultJpaDialect` xử lý non-default isolation ra sao?
+      2. Tại sao L1 cache của `PersistenceContext` có thể che khuất hiện tượng non-repeatable read khi đọc lặp lại cùng entity trong một phiên?
+      3. Làm sao kiểm tra `SHOW transaction_isolation` và thiết kế test đa kết nối với `CountDownLatch`/`CyclicBarrier` để tái hiện xung đột thật?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Hiểu đúng isolation theo engine DB | Phân tích được hành vi thực tế của `READ_COMMITTED`, `REPEATABLE_READ` và `SERIALIZABLE` trên PostgreSQL/MySQL/Oracle/SQL Server |
+      | Thiết kế đúng bảo vệ ghi đồng thời | Phối hợp isolation hợp lý với locking/`@Version`/atomic update và cài đặt retry hữu hạn ở ngoài ranh giới transaction cho lỗi serialization |
+      | Kiểm chứng bằng test đa kết nối | Viết được bài test hai kết nối độc lập dùng barrier đồng bộ và không để L1 cache che mất hiện tượng |
   - slug: transactions-007
     title: Quy tắc rollback, checked exception và rollbackFor
-    status: ""
+    status: WRITTEN
     difficult: BASIC
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Quy tắc rollback mặc định của Spring (RuntimeException/Error rollback vs checked Exception commit), cấu hình rollbackFor/noRollbackFor, RollbackOn.ALL_EXCEPTIONS trong Spring 6.2 và bẫy catch ngoại lệ.
+    problemSolved: Ngăn thảm họa transaction vẫn commit dở dang khi ném checked exception, lỗi giữ nguyên commit khi tự catch ngoại lệ không setRollbackOnly, hoặc ngoại lệ UnexpectedRollbackException khi nuốt lỗi từ bean con.
+    mechanism: TransactionInterceptor chỉ kích hoạt rollback khi ngoại lệ thoát ra khỏi proxy khớp quy tắc rollback (mặc định unchecked, hoặc cấu hình rollbackFor/RollbackOn.ALL_EXCEPTIONS); bắt lỗi bên trong method chặn tín hiệu khỏi proxy, còn bắt lỗi từ bean con REQUIRED vẫn để lại cờ rollback-only.
+    applicationValue: Giúp cấu hình rollback nhất quán cho mọi checked/unchecked failure nghiệp vụ, đặt side-effect ngoài sau commit và kiểm chứng commit/rollback thật bằng test không bọc transaction.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Quy tắc rollback, checked exception và rollbackFor**
+
+      Bài học làm rõ cách Spring quyết định rollback hay commit khi có ngoại lệ phát sinh trong `@Transactional`. Bạn sẽ hiểu quy tắc mặc định giữa checked và unchecked exception, cách dùng `rollbackFor`/`noRollbackFor`, tùy chọn mới của Spring Framework 6.2 và các bẫy hay gặp khi `try/catch` ngoại lệ.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Quy tắc mặc định, rollbackFor và thứ tự ưu tiên
+      1. Theo mặc định của Spring `@Transactional`, `RuntimeException`/`Error` và checked `Exception` kích hoạt hành vi rollback hay commit?
+      2. Khi kết hợp `rollbackFor` và `noRollbackFor` trên cùng một lớp ngoại lệ kế thừa, quy tắc ưu tiên khớp lớp gần nhất hoạt động thế nào và điểm mới `RollbackOn.ALL_EXCEPTIONS` ở Spring 6.2 giải quyết gì?
+      3. Tại sao `rollbackFor = ...Class` an toàn khi refactor hơn `rollbackForClassName`?
+
+      ### Bẫy catch ngoại lệ, rollback-only và giới hạn hoàn tác
+      1. Nếu một method tự `try/catch` ngoại lệ bên trong thân hàm mà không ném ra ngoài và không gọi `setRollbackOnly()`, proxy giao dịch có biết để rollback không?
+      2. Khi bean ngoài gọi bean con `REQUIRED` và bean con ném `RuntimeException` nhưng bean ngoài catch lại, vì sao kết thúc hàm ngoài vẫn ném `UnexpectedRollbackException`?
+      3. Rollback giao dịch database có hoàn tác biến trong bộ nhớ JVM hay lời gọi HTTP/email đã gửi trước đó không, và làm sao kiểm chứng rollback thật bằng `Propagation.NOT_SUPPORTED`?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Cấu hình quy tắc rollback chính xác | Dùng đúng `rollbackFor`/`noRollbackFor` (hoặc `RollbackOn.ALL_EXCEPTIONS`) cho checked exception nghiệp vụ |
+      | Xử lý an toàn ngoại lệ và rollback-only | Không nuốt lỗi làm lệch trạng thái commit, hiểu rõ `setRollbackOnly()` và tránh kẹt `UnexpectedRollbackException` |
+      | Tách side-effect và kiểm chứng thật | Đẩy tác vụ ngoài DB ra sau commit và kiểm tra kết quả lưu thực tế dưới `Propagation.NOT_SUPPORTED` |
   - slug: transactions-008
     title: readOnly là gợi ý tối ưu và giới hạn bảo vệ dữ liệu
-    status: ""
+    status: WRITTEN
     difficult: INTERMEDIATE
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Năm tầng tác động của @Transactional(readOnly = true) (Spring metadata, Hibernate FlushMode.MANUAL bỏ qua dirty checking, JDBC Connection.setReadOnly, chế độ DB và phân quyền DB) cùng những gì nó không tự làm.
+    problemSolved: Phá bỏ hiểu nhầm coi readOnly=true là lớp bảo mật chặn tuyệt đối mọi câu INSERT/UPDATE/DELETE, hoặc tự động định tuyến sang read replica, tăng isolation hay tránh mọi lock DB.
+    mechanism: HibernateJpaDialect dịch readOnly=true thành FlushMode.MANUAL và bỏ qua snapshot/dirty checking cho entity đọc vào, đồng thời gọi Connection.setReadOnly(true); nhưng bulk JPQL, native SQL hay JdbcTemplate vẫn có thể chạy ghi nếu DB/driver không chặn.
+    applicationValue: Tối ưu chi phí bộ nhớ/CPU trên các luồng truy vấn đọc thuần đồng thời tách quyền DB role read-only hoặc kiểm soát replica routing tường minh ở hạ tầng.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **readOnly là gợi ý tối ưu và giới hạn bảo vệ dữ liệu**
+
+      Bài học bóc tách năm tầng xử lý phía sau `@Transactional(readOnly = true)` trong Spring Data JPA và Hibernate để làm rõ cơ chế tối ưu hiệu năng thực sự cũng như giới hạn bảo vệ dữ liệu của nó. Bạn sẽ nắm vững những hiểu nhầm nguy hiểm thường gặp trong thiết kế bảo mật và phân tải database.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Năm tầng tối ưu và khác biệt giữa in-memory với SQL ghi
+      1. Khi bật `@Transactional(readOnly = true)`, Spring metadata, Hibernate (`FlushMode.MANUAL` và đọc entity không snapshot), JDBC driver (`Connection.setReadOnly`) và CSDL lần lượt làm gì?
+      2. Vì sao gọi setter thay đổi thuộc tính của entity trong transaction `readOnly = true` thường không sinh câu `UPDATE` lúc commit, nhưng bulk `@Modifying`, native SQL hoặc `JdbcTemplate` vẫn có thể ghi xuống DB?
+      3. Hành vi kế thừa `REQUIRED` hoạt động ra sao khi hàm ghi cha gọi hàm `readOnly` con, hoặc ngược lại khi hàm `readOnly` cha gọi hàm ghi con?
+
+      ### Những giới hạn bảo vệ và chẩn đoán thực tế
+      1. Vì sao `@Transactional(readOnly = true)` không tự động định tuyến query sang read replica, không nâng isolation level, không loại bỏ lock và không ngăn side-effect bên ngoài?
+      2. Để bảo vệ dữ liệu tuyệt đối chỉ đọc ở môi trường production, cần kết hợp giải pháp nào thay vì chỉ dựa vào thuộc tính `readOnly`?
+      3. Có thể kiểm tra `TransactionSynchronizationManager` và `Session` của Hibernate như thế nào để quan sát trạng thái thực tế của `readOnly` và `FlushMode`?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Giải thích đúng cơ chế readOnly | Trình bày được tác dụng tối ưu `FlushMode.MANUAL`, bỏ qua snapshot/dirty checking và gợi ý `Connection.setReadOnly(true)` |
+      | Không lạm dụng readOnly để bảo mật | Biết rằng bulk/native/JDBC vẫn ghi được nếu thiếu DB role phân quyền và không giả định tự động routing replica |
+      | Áp dụng và kiểm tra chuẩn | Dùng `@Transactional(readOnly = true)` cho các đường đọc thuần và kiểm chứng bằng `TransactionSynchronizationManager` / Hibernate `Session` |
   - slug: transactions-009
     title: Timeout, flush và thời điểm phát sinh lỗi ràng buộc
     status: WRITTEN
@@ -8680,13 +9355,40 @@ menu:
       | Thiết kế kiểm thử đa luồng cơ bản | Triển khai được bài kiểm thử hai giao dịch độc lập chạy song song với `CountDownLatch` để chứng minh dữ liệu không bị mất cập nhật. |
   - slug: locking-and-concurrency-002
     title: Khóa lạc quan bằng @Version
-    status: ""
+    status: WRITTEN
     difficult: BASIC
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Cơ chế khóa lạc quan bằng @Version chèn điều kiện WHERE id=? AND version=? kèm tăng version + 1, xử lý stale client expectedVersion, retry ở transaction mới và giới hạn phạm vi một hàng.
+    problemSolved: Ngăn mất dữ liệu ghi đè (lost update) khi hai người dùng hoặc request cùng đọc-sửa một bản ghi, tránh lỗi retry trên entity đã stale và tránh bỏ qua kiểm tra version khi dùng bulk/JDBC hay form API.
+    mechanism: Hibernate tự động gắn version kỳ vọng vào mệnh đề WHERE của UPDATE/DELETE và tăng cột version thêm 1; nếu số dòng cập nhật bằng 0, Hibernate ném OptimisticLockException (Spring chuyển thành ObjectOptimisticLockingFailureException) lúc flush hoặc commit.
+    applicationValue: Bảo vệ cập nhật đồng thời mà không giữ lock đọc lâu, thiết kế chuẩn hợp đồng expectedVersion với UI/API và kết hợp @Lock(OPTIMISTIC_FORCE_INCREMENT) khi cần bảo vệ thay đổi trên tập con.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Khóa lạc quan bằng @Version**
+
+      Bài học hướng dẫn cách dùng `@Version` để phát hiện xung đột ghi đè đồng thời (lost update) theo hướng khóa lạc quan trong Spring Data JPA. Bạn sẽ hiểu cơ chế SQL có điều kiện version, thời điểm ngoại lệ phát sinh, cách truyền `expectedVersion` từ client và quy tắc retry đúng đắn.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Cơ chế @Version và xử lý xung đột
+      1. Hibernate sinh câu lệnh SQL `UPDATE`/`DELETE` như thế nào khi entity có thuộc tính `@Version`, và vì sao nên dùng kiểu wrapper như `Long`?
+      2. `ObjectOptimisticLockingFailureException` có thể phát sinh ở thời điểm nào (`flush` hay `commit`), và vì sao tuyệt đối không được nuốt ngoại lệ này hay tự ý tăng thủ công giá trị `@Version` trong code JPA?
+      3. Khi muốn retry sau xung đột lạc quan, vì sao bắt buộc phải mở một transaction và `PersistenceContext` hoàn toàn mới rồi đọc lại trạng thái mới nhất từ DB?
+
+      ### Hợp đồng API dài hạn và giới hạn của @Version
+      1. Trong luồng người dùng mở form xem trước rồi mới gửi cập nhật (long conversation), vì sao cần đưa `expectedVersion` vào DTO request/response thay vì đọc bản mới nhất từ DB rồi chép đè?
+      2. Vì sao bulk JPQL `UPDATE` hoặc `JdbcTemplate` không tự kiểm tra hay tăng `@Version`, và khi nào cần `@Lock(OPTIMISTIC)` hay `OPTIMISTIC_FORCE_INCREMENT` cho quan hệ cha-con?
+      3. Làm sao kiểm thử chứng minh lost update bị chặn bằng hai `EntityManager` hoặc hai transaction độc lập?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Cấu hình và vận hành @Version đúng | Dùng kiểu wrapper `@Version`, hiểu SQL `WHERE id=? AND version=?` và không tự ghi đè cột version trên entity |
+      | Xử lý đúng retry và long conversation | Trả `version` qua `expectedVersion` ở API/UI, retry có giới hạn ở transaction mới sau khi tải lại dữ liệu mới |
+      | Nắm rõ giới hạn và kiểm thử chuẩn | Nhận biết hạn chế với bulk/JDBC/write-skew nhiều dòng và viết test dùng hai `PersistenceContext` tách biệt |
   - slug: locking-and-concurrency-003
     title: Xử lý OptimisticLockException và xung đột cập nhật
     status: WRITTEN
@@ -8866,13 +9568,40 @@ menu:
       | Bổ sung bảo vệ ngoài phạm vi lock | Khóa riêng entity đích hoặc đặt constraint database và kiểm chứng phạm vi khóa bằng test hai giao dịch độc lập. |
   - slug: locking-and-concurrency-008
     title: Cập nhật nguyên tử bằng điều kiện nghiệp vụ và kiểm tra số dòng
-    status: ""
+    status: WRITTEN
     difficult: INTERMEDIATE
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Thay thế mẫu đọc-kiểm-ghi bằng câu UPDATE điều kiện nghiệp vụ trực tiếp ở DB (WHERE id=? AND stock >= :qty), kiểm tra số dòng trả về, bảo vệ đầu vào > 0 và đồng bộ @Version/context.
+    problemSolved: Loại bỏ race condition bán âm tồn kho/vượt hạn mức dưới mức READ COMMITTED, tránh nhầm 0 dòng cập nhật với một nguyên nhân duy nhất và tránh giữ lock qua bước gọi dịch vụ ngoài.
+    mechanism: Dưới READ COMMITTED trên PostgreSQL, lệnh UPDATE tự khóa hàng mục tiêu và đánh giá lại mệnh đề WHERE trên phiên bản đã commit của giao dịch trước đó; hàm @Modifying trả về số dòng bị ảnh hưởng để dịch vụ phân nhánh 1 so với 0.
+    applicationValue: Tối ưu cho bài toán trừ tồn kho, hạn mức hoặc giữ chỗ điểm nóng (hot row) với độ giữ lock cực ngắn, kết hợp expectedVersion và test 2 luồng đồng thời chứng minh bất biến.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Cập nhật nguyên tử bằng điều kiện nghiệp vụ và kiểm tra số dòng**
+
+      Bài học giải quyết bài toán tranh chấp phổ biến ở các điểm nóng dữ liệu như trừ tồn kho hay hạn mức bằng kỹ thuật cập nhật điều kiện nguyên tử trực tiếp ở database kết hợp kiểm tra số dòng ảnh hưởng. Bạn sẽ nắm vững cơ chế khóa hàng của câu `UPDATE`, cách xử lý kết quả `0` dòng và đồng bộ với `PersistenceContext` cùng `@Version`.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Cơ chế cập nhật điều kiện nguyên tử và diễn giải số dòng
+      1. Vì sao mẫu đọc-kiểm tra-rồi-ghi (`findById` -> `if` -> `save`) bị oversell dưới mức `READ COMMITTED`, còn câu `UPDATE ... WHERE id = :id AND stock >= :qty` thì giữ được bất biến trong một hàng?
+      2. Khi một `@Modifying` trả về `0` dòng cập nhật, vì sao không được kết luận ngay là thiếu tồn kho nếu chưa kiểm tra lại trạng thái không tồn tại hay trạng thái đóng?
+      3. Vì sao cần chặn giá trị `:qty <= 0` ở tầng ứng dụng/constraint thay vì để câu trừ âm vô tình cộng thêm tồn kho?
+
+      ### Đồng bộ context, @Version và giới hạn idempotency
+      1. Khi dùng `@Modifying` trên entity đang nằm trong `PersistenceContext` hoặc có `@Version`, cần kết hợp `flushAutomatically`, `clearAutomatically` và `version = version + 1` (hoặc biến thể `expectedVersion`) như thế nào?
+      2. Tại sao cập nhật điều kiện nguyên tử chưa tự làm cho việc thử lại yêu cầu trở nên idempotent nếu thiếu khóa yêu cầu (`requestId` / reservation record)?
+      3. Làm thế nào viết test hai luồng song song với `CountDownLatch` và `TransactionTemplate` trên PostgreSQL thật để chứng minh chỉ một luồng trừ thành công?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Viết chuẩn cập nhật điều kiện nguyên tử | Thay thế check-then-act bằng `@Modifying` `UPDATE` kiểm tra trực tiếp điều kiện nghiệp vụ và chặn đầu vào không dương |
+      | Xử lý chính xác số dòng và trạng thái JPA | Diễn giải đúng kết quả `1` vs `0` dòng, đồng bộ `PersistenceContext` và tăng `@Version` trong SQL |
+      | Thiết kế test đồng thời và idempotency | Kết hợp khóa idempotency khi cần retry và chứng minh bất biến bằng bài test 2 luồng trên RDBMS thật |
   - slug: locking-and-concurrency-009
     title: Retry có giới hạn, tính lặp an toàn và giao dịch mới sau lỗi
     status: WRITTEN
@@ -9521,13 +10250,40 @@ menu:
       | Kiểm thử bulk DML với `@DataJpaTest` | Viết test xác minh số dòng tác động, persistence context đã clear và kiểm tra version không khớp |
   - slug: bulk-operations-003
     title: Yêu cầu giao dịch cho truy vấn thay đổi dữ liệu
-    status: ""
+    status: WRITTEN
     difficult: INTERMEDIATE
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Phối hợp đúng ba lớp @Query + @Modifying + @Transactional cho JPQL/SQL DML hàng loạt, tương tác với flushAutomatically/clearAutomatically, ranh giới unit-of-work ở service và tác động vòng đời JPA.
+    problemSolved: Ngăn lỗi TransactionRequiredException lúc chạy, tránh cập nhật dở dang do đặt @Transactional lẻ tẻ ở repository thay vì service, tránh mất thay đổi chưa flush khi bật clearAutomatically hoặc đọc nhầm context cũ.
+    mechanism: '@Query định nghĩa câu lệnh DML, @Modifying báo Spring Data gọi executeUpdate thay vì getResultList, còn @Transactional cung cấp giao dịch ghi bắt buộc (chỉ có sẵn ở tầng service hoặc khi tự khai báo, không kế thừa từ SimpleJpaRepository).'
+    applicationValue: Thiết lập ranh giới giao dịch chuẩn ở service cho thao tác bulk kết hợp kiểm thử không bọc @Transactional, đồng thời biết chia lô theo tập ID khi cập nhật dữ liệu rất lớn.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Yêu cầu giao dịch cho truy vấn thay đổi dữ liệu**
+
+      Bài học phân tách vai trò của `@Query`, `@Modifying` và `@Transactional` đối với các truy vấn `UPDATE`/`DELETE` hàng loạt trong Spring Data JPA. Bạn sẽ hiểu vì sao ranh giới giao dịch cần đặt ở tầng `@Service`, cách tránh lỗi mất đồng bộ trong `PersistenceContext` và cách kiểm thử trung thực.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Ba annotation và ranh giới giao dịch ở tầng Service
+      1. `@Query`, `@Modifying` và `@Transactional` đảm nhận những vai trò riêng biệt nào khi thực thi một truy vấn thay đổi dữ liệu?
+      2. Vì sao gọi một phương thức `@Modifying` ngoài giao dịch gây `TransactionRequiredException`, và vì sao đặt `@Transactional` ngay trên repository vẫn không gộp được `save()` trước đó thành một giao dịch nguyên tử?
+      3. Các lỗi nào phát sinh khi service ngoài đang mở `@Transactional(readOnly = true)` hoặc gọi nội bộ (`self-invocation`) tới method chạy bulk DML?
+
+      ### Đồng bộ PersistenceContext, vòng đời và kiểm thử
+      1. Cần cấu hình `flushAutomatically = true` và `clearAutomatically = true` trên `@Modifying` như thế nào để vừa không mất thay đổi chưa flush vừa không đọc lại dữ liệu cũ trong context?
+      2. Thao tác bulk `@Modifying` bỏ qua những cơ chế vòng đời nào (`@PreUpdate`, auditing, `@Version`), và vì sao giá trị `int` trả về chưa đồng nghĩa dữ liệu đã commit?
+      3. Làm sao kiểm thử đúng bằng `@SpringBootTest` + `Propagation.NOT_SUPPORTED` + `TransactionTemplate`, và khi nào nên chia nhỏ cập nhật hàng loạt theo lô ID?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Phân tách đúng @Query/@Modifying/@Transactional | Sử dụng chuẩn ba thành phần và đặt `@Transactional` ghi ở tầng `@Service` bao trọn quy trình nghiệp vụ |
+      | Đồng bộ an toàn PersistenceContext | Phối hợp đúng `flushAutomatically` và `clearAutomatically`, đồng thời bù đắp các trường audit/version khi cần |
+      | Kiểm thử trung thực và xử lý quy mô lớn | Viết test không bị transaction JUnit che phủ lỗi thiếu transaction và biết chia chunk theo tập ID khi cập nhật lớn |
   - slug: bulk-operations-004
     title: flushAutomatically và clearAutomatically
     status: WRITTEN
@@ -9674,22 +10430,76 @@ menu:
       | Kiểm chứng đầy đủ bằng test | Viết được integration test bao phủ cập nhật nhiều dòng, cập nhật có điều kiện, version cũ và kết quả bằng 0 |
   - slug: bulk-operations-008
     title: Cấu hình batch size, order_inserts và order_updates trong Hibernate
-    status: ""
+    status: WRITTEN
     difficult: INTERMEDIATE
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Cấu hình chuẩn spring.jpa.properties.hibernate.jdbc.batch_size, order_inserts, order_updates và batch_versioned_data kết hợp cửa sổ flush()/clear() và đo đạc thực sự bằng Hibernate statistics.
+    problemSolved: Tránh cấu hình sai key YAML, tránh tưởng nhầm chỉ nhìn log SQL là đã batching, tránh phân mảnh batch vì thứ tự SQL xen kẽ hoặc @DynamicUpdate, và tránh OOM khi không flush/clear định kỳ.
+    mechanism: Hibernate chỉ gom các câu lệnh JDBC cùng hình dạng liên tiếp vào một batch kích thước batch_size lúc flush; order_inserts/order_updates sắp xếp lại hàng đợi để tránh xen kẽ bảng làm gãy batch, còn StatisticalLoggingSessionEventListener xác nhận batch JDBC thật sự.
+    applicationValue: Tối ưu thông lượng ghi lô với thông số cấu hình chuẩn xác, chọn kích thước flush window và transaction chunk hợp lý, và biết lúc nào cần Session.setJdbcBatchSize hoặc chuyển sang JdbcTemplate.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Cấu hình batch size, order_inserts và order_updates trong Hibernate**
+
+      Bài học hướng dẫn cấu hình chính xác JDBC batching của Hibernate trong Spring Boot và phân biệt năm thông số kích thước hay bị nhầm lẫn khi xử lý dữ liệu theo lô. Bạn cũng biết cách giữ nguyên hình dạng SQL để batch không bị tách vụn và dùng số liệu thống kê thực tế để kiểm chứng.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Thông số cấu hình và phân biệt 5 lớp kích thước lô
+      1. Tên chính xác của các thuộc tính `hibernate.jdbc.batch_size`, `order_inserts`, `order_updates` và `batch_versioned_data` trong Spring Boot là gì?
+      2. `jdbc.batch_size` khác gì với cửa sổ `flush()`/`clear()`, transaction chunk, sequence `allocationSize` và cơ chế đọc `@BatchSize`/`default_batch_fetch_size`?
+      3. Vì sao gọi `saveAll()` hoặc dùng `GenerationType.IDENTITY` vẫn có thể không tạo ra JDBC insert batching dù đã đặt `batch_size`?
+
+      ### Giữ batch liền mạch và kiểm chứng số liệu thật
+      1. `order_inserts` và `order_updates` giúp ích thế nào khi lưu đồ thị nhiều loại entity, và vì sao `@DynamicUpdate` có thể làm gãy lô cập nhật do đổi hình dạng SQL?
+      2. Vì sao đếm các dòng SQL trong `org.hibernate.SQL` dễ đánh lừa về việc JDBC batch có thật sự diễn ra hay không, và cần bật `hibernate.generate_statistics=true` để đọc chỉ số nào?
+      3. Khi nào nên ghi đè tạm thời qua `Session.setJdbcBatchSize` hoặc chuyển thẳng sang bulk JPQL `UPDATE` hay `JdbcTemplate`?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Cấu hình đúng bộ thuộc tính batching | Thiết lập chính xác `batch_size`, `order_inserts`, `order_updates`, `batch_versioned_data` và tránh nhầm lẫn với `@BatchSize` đọc |
+      | Tối ưu vòng lặp flush/clear theo chunk | Phối hợp `flush()` trước `clear()` đúng nhịp với `batch_size` và tránh phá batch bằng `@DynamicUpdate` hay `IDENTITY` |
+      | Xác minh bằng thống kê JDBC thực | Dùng `hibernate.generate_statistics` để xác nhận thực sự có JDBC batch thay vì đoán qua log SQL |
   - slug: bulk-operations-009
     title: Tác động của IDENTITY và SEQUENCE đến khả năng batching
-    status: ""
+    status: WRITTEN
     difficult: INTERMEDIATE
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Vì sao thời điểm cấp phát khóa của IDENTITY làm Hibernate tắt JDBC insert batching (dù vẫn batch UPDATE/DELETE), còn SEQUENCE cho phép lấy trước ID theo allocationSize để gom lô INSERT.
+    problemSolved: Giải thích rõ nguyên nhân tăng batch_size vẫn chậm khi dùng IDENTITY, gỡ nhầm lẫn giữa Hibernate allocationSize, sequence CACHE của DB và jdbc.batch_size, cũng như kỳ vọng sai về ID liên tục không khoảng trống.
+    mechanism: Hibernate phải giữ khóa chính trong PersistenceContext ngay khi persist; với IDENTITY giá trị chỉ có sau INSERT nên không thể trì hoãn tới flush để gom lô, còn SEQUENCE gọi nextval một lần để cấp dải allocationSize ID trước và dồn mọi INSERT thành batch.
+    applicationValue: Giúp lựa chọn SEQUENCE đồng bộ INCREMENT BY ngay từ đầu cho bảng ghi nhiều, đọc kết quả thực nghiệm đối chứng và lập kế hoạch chuyển đổi an toàn từ IDENTITY sang SEQUENCE khi cần.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Tác động của IDENTITY và SEQUENCE đến khả năng batching**
+
+      Bài học phân tích nguyên nhân kỹ thuật khiến `IDENTITY` và `SEQUENCE` tạo ra khác biệt lớn về thông lượng chèn dữ liệu hàng loạt trong Hibernate. Bạn sẽ hiểu cách tách bạch tham số `allocationSize`, `CACHE` ở database và `batch_size`, cùng lưu ý thực tế khi vận hành và di trú chiến lược sinh khóa.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Thời điểm sinh khóa và cơ chế gom lô
+      1. Tại sao Hibernate 6 vô hiệu hóa JDBC insert batching với `GenerationType.IDENTITY` ngay cả khi PostgreSQL dùng sequence ngầm bên dưới cột identity?
+      2. `GenerationType.SEQUENCE` cho phép Hibernate xếp hàng các câu `INSERT` thành batch lúc flush nhờ cơ chế cấp phát trước như thế nào?
+      3. Với entity dùng `IDENTITY`, Hibernate có còn gom batch cho các câu `UPDATE` và `DELETE` trên những dòng đã tồn tại không?
+
+      ### Đồng bộ tham số, khoảng trống ID và chuyển đổi
+      1. `allocationSize` của `@SequenceGenerator`, tham số `CACHE` của sequence trong DB và `hibernate.jdbc.batch_size` khác nhau ở điểm nào, và vì sao `allocationSize` phải khớp `INCREMENT BY`?
+      2. Vì sao ID sinh từ sequence có thể xuất hiện sớm trước khi transaction commit và để lại khoảng trống ID khi rollback hoặc khởi động lại ứng dụng?
+      3. Khi một bảng hiện tại đang dùng `IDENTITY` cần cải thiện tốc độ ghi lô, cần kiểm chứng bằng thực nghiệm và cân nhắc phương án chuyển sang `SEQUENCE` hay `JdbcTemplate` ra sao?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Giải thích tận gốc khác biệt batching | Trình bày được mối quan hệ giữa thời điểm lấy ID của `IDENTITY`/`SEQUENCE` và khả năng gom lô `INSERT` của Hibernate |
+      | Cấu hình đúng SEQUENCE tối ưu | Đồng bộ chuẩn `allocationSize` với `INCREMENT BY` của sequence và chấp nhận bản chất ID không liền mạch |
+      | Đánh giá phương án cải thiện hiệu năng | Dùng thực nghiệm thống kê để quyết định giữa giữ nguyên, chuyển sang `SEQUENCE` hoặc chuyển luồng nhập sang JDBC |
   - slug: bulk-operations-010
     title: Chia lô, flush và clear khi nhập tập dữ liệu lớn
     status: WRITTEN
@@ -9870,13 +10680,40 @@ menu:
       | Kiểm chứng hành vi tạo/sửa | Viết test chứng minh `createdDate` giữ nguyên sau nhiều lần cập nhật trong khi `lastModifiedDate` tăng đúng |
   - slug: auditing-003
     title: '@CreatedBy, @LastModifiedBy và AuditorAware'
-    status: ""
+    status: WRITTEN
     difficult: BASIC
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Cấu hình @CreatedBy, @LastModifiedBy kết hợp AuditingEntityListener, @EnableJpaAuditing(auditorAwareRef=...) và triển khai AuditorAware<T> trích xuất danh tính ổn định trên cả web lẫn luồng nền.
+    problemSolved: Tránh gán nhầm chủ thể kỹ thuật thay cho chủ sở hữu nghiệp vụ, tránh trả về Optional.empty() hay 'SYSTEM' tùy tiện khi thiếu xác thực/anonymous, và tránh mất SecurityContext ở scheduler/@Async.
+    mechanism: AuditingEntityListener lắng nghe sự kiện persist/update của JPA để gọi AuditorAware.getCurrentAuditor() điền giá trị vào @CreatedBy/@LastModifiedBy (và bị kiểm soát cả lúc tạo qua modifyOnCreate); ngữ cảnh bảo mật ThreadLocal cần được truyền tường minh vào tác vụ nền và dọn sạch sau khi xong.
+    applicationValue: Bảo đảm dấu vết người tạo/người sửa nhất quán bằng subject ID bất biến, không truy vấn DB bên trong AuditorAware gây vòng lặp flush, và xử lý minh bạch khi dùng bulk DML hay migration.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **@CreatedBy, @LastModifiedBy và AuditorAware**
+
+      Bài học hướng dẫn cách tự động ghi nhận tác nhân tạo và chỉnh sửa bản ghi bằng `@CreatedBy`, `@LastModifiedBy` và `AuditorAware<T>`. Trọng tâm thực hành là thiết kế danh tính ổn định, xử lý an toàn trường hợp thiếu xác thực hoặc anonymous, và bảo toàn ngữ cảnh khi chạy tác vụ nền.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Cấu hình auditing và hợp đồng AuditorAware<T>
+      1. Các thành phần nào (`@EntityListeners(AuditingEntityListener.class)`, `@EnableJpaAuditing(auditorAwareRef = ..., modifyOnCreate = ...)`, `AuditorAware<T>`) phối hợp để điền `@CreatedBy` và `@LastModifiedBy`?
+      2. Vì sao giá trị lưu trong `@CreatedBy`/`@LastModifiedBy` nên là subject ID ổn định thay cho username có thể đổi, và vì sao không được dùng chúng thay cho cột sở hữu nghiệp vụ (`ownerId`) hay lịch sử thay đổi đầy đủ?
+      3. Tại sao không nên gọi truy vấn repository/DB ở bên trong `AuditorAware.getCurrentAuditor()` khi entity đang flush?
+
+      ### Ngữ cảnh web, anonymous và tác vụ nền
+      1. Nếu gặp request anonymous (`AuthenticationTrustResolver.isAnonymous`) hoặc thiếu principal hợp lệ, vì sao từ chối rõ ràng thường an toàn hơn trả về `Optional.empty()` hay mặc định `"SYSTEM"`?
+      2. Khi lưu entity từ scheduler, `@Async` hoặc Kafka consumer, làm sao truyền ngữ cảnh xác thực an toàn (như `DelegatingSecurityContextRunnable` kèm dọn `ThreadLocal`)?
+      3. Những đường ghi dữ liệu nào (`@Modifying` bulk, native SQL, migration backfill) mà `AuditorAware` không tự động điền được?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Thiết lập auditing tác nhân chuẩn xác | Kết nối đúng `@CreatedBy`/`@LastModifiedBy`, `AuditingEntityListener`, `@EnableJpaAuditing` và `AuditorAware<T>` |
+      | Quản lý danh tính và ngữ cảnh an toàn | Dùng subject ID ổn định, chặn principal thiếu hoặc anonymous đúng nghiệp vụ và không query DB trong `getCurrentAuditor()` |
+      | Bảo toàn audit qua tác vụ nền | Chuyển tiếp và dọn sạch security/actor context ở luồng nền, đồng thời nhận biết giới hạn với bulk SQL |
   - slug: auditing-004
     title: Tích hợp người thao tác với ngữ cảnh xác thực
     status: WRITTEN
@@ -10011,13 +10848,40 @@ menu:
       | Vận hành batch an toàn | Kết hợp chunking, `flush()`/`clear()` và cập nhật audit metadata rõ ràng mà không gây `OutOfMemoryError` hay lỗi `NOT NULL` |
   - slug: auditing-008
     title: Giới hạn auditing với bulk DML và cập nhật ngoài JPA
-    status: ""
+    status: WRITTEN
     difficult: INTERMEDIATE
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Nguyên nhân bulk JPQL/Criteria DML, native SQL, JdbcTemplate và tác vụ DB trực tiếp bỏ qua AuditingEntityListener cùng giải pháp cập nhật audit tường minh, clearAutomatically và cân nhắc trigger.
+    problemSolved: Ngăn lỗ hổng thiếu dấu vết lastModifiedDate/lastModifiedBy và version bị cũ sau @Modifying bulk update, tránh kết quả test sai lệch khi flushAutomatically vô tình kích hoạt listener trên một entity khác.
+    mechanism: AuditingEntityListener gắn vào vòng đời entity trong PersistenceContext; mọi thao tác bulk hoặc ngoài JPA gửi thẳng SQL xuống DB nên không kích hoạt callback cho từng bản ghi và cần gán tường minh cột audit trong SET hoặc phối hợp trigger.
+    applicationValue: Bảo đảm tính toàn vẹn dữ liệu kiểm toán giữa các đường cập nhật JPA và bulk/JDBC, giữ PersistenceContext tươi bằng clearAutomatically và xử lý đúng hợp đồng nhiều bên cùng ghi DB.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Giới hạn auditing với bulk DML và cập nhật ngoài JPA**
+
+      Bài học phân tích rõ điểm giới hạn của Spring Data JPA Auditing khi hệ thống thực hiện cập nhật hàng loạt hoặc cập nhật bên ngoài vòng đời entity. Bạn sẽ nắm giải pháp cập nhật tường minh trong câu lệnh bulk, bẫy đồng bộ context khiến việc bỏ sót trở nên khó phát hiện và phương án xử lý khi có nhiều hệ thống cùng ghi vào bảng.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Vì sao bulk DML và đường ngoài JPA bỏ qua auditing
+      1. Những thao tác nào (`@Modifying` JPQL/native SQL, `CriteriaUpdate`/`CriteriaDelete`, `JdbcTemplate`, script migration hay trigger ngoài) không đi qua `AuditingEntityListener`?
+      2. Derived delete (`deleteBy...`) khác gì với `deleteAllInBatch()` hay bulk `@Query DELETE` về mặt tải entity, callback và auditing?
+      3. Tại sao khi trong `PersistenceContext` có sẵn một entity bị sửa trước đó, `flushAutomatically = true` lại có thể tạo cảm giác giả rằng listener auditing vẫn chạy?
+
+      ### Giải pháp bù đắp và giữ nhất quán nhiều nguồn ghi
+      1. Trong câu lệnh `@Modifying` bulk `UPDATE`, cần truyền `actor` tin cậy, `Clock` ứng dụng và tăng cột `version` trong mệnh đề `SET` như thế nào?
+      2. Vai trò của `clearAutomatically = true` là gì để tránh đọc nhầm bản ghi giữ giá trị `lastModified` và `version` cũ ngay trong cùng transaction?
+      3. Khi có công cụ hoặc dịch vụ khác ngoài JPA cùng ghi trực tiếp vào DB, đánh đổi giữa chuyển mọi ghi qua API/Outbox và dùng database trigger (tránh nhầm DB pool user) là gì?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Khoanh vùng đúng giới hạn auditing | Phân biệt được đường đi qua vòng đời entity có chạy `AuditingEntityListener` với đường bulk/native/JDBC bỏ qua |
+      | Cập nhật audit tường minh trong bulk | Gán rõ `lastModifiedDate`, `lastModifiedBy` và tăng `version` trong bulk `UPDATE` kèm `clearAutomatically = true` |
+      | Thiết kế kiểm toán đa nguồn ghi | Không để `flushAutomatically` đánh lừa test và đánh giá đúng khi nào cần DB trigger hoặc gom qua dịch vụ |
   - slug: auditing-009
     title: Phân biệt thông tin người sửa cuối với lịch sử từng phiên bản
     status: WRITTEN
@@ -10193,13 +11057,40 @@ menu:
       | Kiểm thử xác minh bao phủ | Dùng `@DataJpaTest` kết hợp `@RecordApplicationEvents` kiểm chứng cả ca `save`/`delete` thành công lẫn ca ngoại lệ không phát event. |
   - slug: events-004
     title: Sử dụng AbstractAggregateRoot khi phù hợp với mô hình nghiệp vụ
-    status: ""
+    status: WRITTEN
     difficult: BASIC
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Kế thừa AbstractAggregateRoot<A> hoặc dùng @DomainEvents/@AfterDomainEventPublication để đăng ký sự kiện ngay trong phương thức nghiệp vụ của aggregate và hiểu điều kiện kích hoạt từ repository.
+    problemSolved: Tránh quên phát sự kiện hoặc rò rỉ việc dựng event ra ngoài logic nghiệp vụ ở service, tránh sự kiện thiếu ID do dùng IDENTITY trước flush, và tránh nhầm lẫn rằng gọi deleteById hay dirty checking tự phát domain events.
+    mechanism: AbstractAggregateRoot tích lũy danh sách sự kiện qua registerEvent(); Spring Data chỉ đọc @DomainEvents và gọi @AfterDomainEventPublication dọn danh sách bộ nhớ khi gọi các phương thức repository được hỗ trợ (như save, saveAll, delete(entity)), không bền vững nếu tiến trình sập trước listener xử lý.
+    applicationValue: Giúp đóng gói bất biến miền kèm sự kiện trong một aggregate sạch sẽ, phối hợp ID UUID gán trước + @Version, lưu outbox cùng transaction và chọn annotation trực tiếp nếu cần tránh kế thừa lớp cha.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Sử dụng AbstractAggregateRoot khi phù hợp với mô hình nghiệp vụ**
+
+      Bài học hướng dẫn cách dùng `AbstractAggregateRoot` để aggregate tự đăng ký domain event ngay tại điểm chuyển trạng thái nghiệp vụ. Đồng thời bạn hiểu rõ điều kiện phát sự kiện của Spring Data JPA, giới hạn lưu trữ trong bộ nhớ và khi nào nên chọn `@DomainEvents` trực tiếp hoặc Outbox.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Mô hình hóa với AbstractAggregateRoot và điều kiện phát sự kiện
+      1. `registerEvent(...)`, `@DomainEvents` và `@AfterDomainEventPublication` trong `AbstractAggregateRoot` hoạt động theo chu trình nào?
+      2. Những phương thức nào của repository (`save`, `saveAll`, `delete(entity)`) kích hoạt phát domain event, và vì sao chỉ sửa entity bằng dirty checking, gọi `deleteById(id)` hay chạy bulk `UPDATE` lại không phát sự kiện?
+      3. Vì sao kết hợp UUID gán trước kèm `@Version` giúp payload sự kiện có sẵn `aggregateId` ngay lúc đăng ký trong domain method trước khi flush xuống DB?
+
+      ### Giới hạn độ bền, @TransactionalEventListener và lựa chọn thay thế
+      1. Việc `@AfterDomainEventPublication` xóa danh sách sự kiện trong RAM có đồng nghĩa sự kiện đã được giao nhận bền vững hoặc đã tới broker bên ngoài chưa?
+      2. Nên phối hợp `@EventListener` đồng bộ để ghi bảng Outbox trong cùng giao dịch hay dùng `@TransactionalEventListener(AFTER_COMMIT)` như thế nào?
+      3. Khi nào entity đã có sẵn lớp kế thừa khác nên nên gắn `@DomainEvents` trực tiếp thay vì kế thừa `AbstractAggregateRoot`?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Đăng ký sự kiện gắn liền logic miền | Dùng `AbstractAggregateRoot.registerEvent()` trong phương thức nghiệp vụ của aggregate với UUID gán sẵn và `@Version` |
+      | Kích hoạt và lắng nghe đúng hợp đồng | Chỉ dựa vào `save`/`saveAll`/`delete(entity)` để phát event và chọn đúng `@EventListener` (outbox cùng tx) hay `AFTER_COMMIT` |
+      | Biết giới hạn và phương án không kế thừa | Hiểu tính tạm thời trong RAM của `@DomainEvents` và áp dụng trực tiếp annotation khi tránh thừa kế đơn |
   - slug: events-005
     title: Phân biệt sự kiện miền, Entity callback và auditing
     status: WRITTEN
@@ -10304,13 +11195,40 @@ menu:
       | Cấu hình giám sát và executor | Giới hạn hàng đợi/pool cho executor, xử lý ngoại lệ qua `AsyncUncaughtExceptionHandler` hoặc logging có correlation ID, và viết test đợi bất đồng bộ đúng cách. |
   - slug: events-008
     title: Giới hạn giao nhận sự kiện trong bộ nhớ
-    status: ""
+    status: WRITTEN
     difficult: INTERMEDIATE
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Phân tích bốn mốc giao nhận sự kiện và giới hạn của Spring ApplicationEvent, @TransactionalEventListener(AFTER_COMMIT), @Async và @DomainEvents khi chạy trong bộ nhớ một tiến trình.
+    problemSolved: Ngăn mất vĩnh viễn sự kiện khi JVM sập hoặc restart giữa lúc commit và side-effect, mất giao nhận ở các instance dịch vụ khác, chạy listener khi DB chưa commit hoặc mất SecurityContext/transaction trong @Async.
+    mechanism: ApplicationEventMulticaster gửi sự kiện đồng bộ hoặc qua hàng đợi executor trong RAM của một JVM duy nhất mà không có trạng thái xác nhận hay thử lại bền vững; chỉ mô hình Transactional Outbox ghi chung một giao dịch database mới giữ được sự kiện qua sự cố sập.
+    applicationValue: Giúp lựa chọn ranh giới đúng giữa sự kiện nội bộ chịu được mất mát với Transactional Outbox + relay + idempotent consumer mang cùng eventId qua các lần retry.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Giới hạn giao nhận sự kiện trong bộ nhớ**
+
+      Bài học phân tích bản chất tạm thời trong bộ nhớ của cơ chế phát sự kiện chuẩn Spring và `@DomainEvents`, giúp bạn nhận diện khoảng trống hỏng dữ liệu giữa thời điểm database commit và thời điểm xử lý hệ quả bên ngoài. Từ đó bạn biết cách thiết kế Transactional Outbox kết hợp consumer idempotent cho các nghiệp vụ không được phép mất sự kiện.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Bốn mốc giao nhận và giới hạn của sự kiện trong RAM
+      1. Bốn mốc từ tạo sự kiện, gọi `publishEvent`, bắt đầu listener tới hoàn tất tác vụ đích có ý nghĩa gì, và vì sao sự kiện trong bộ nhớ bị giới hạn trong một instance JVM?
+      2. `@EventListener` mặc định khác gì `@TransactionalEventListener(AFTER_COMMIT)` về nguy cơ chạy khi transaction có thể rollback sau đó và khoảng trống mất sự kiện nếu tiến trình sập ngay sau commit?
+      3. Khi gắn `@TransactionalEventListener(AFTER_COMMIT)` mà listener cần ghi thêm xuống database, vì sao cần lưu ý giao dịch mới (`REQUIRES_NEW`), và thêm `@Async` có giúp sự kiện bền vững qua restart không?
+
+      ### Transactional Outbox và bài toán idempotency
+      1. `@DomainEvents` của `AbstractAggregateRoot` có thoát khỏi giới hạn trong bộ nhớ của `ApplicationEventPublisher` không?
+      2. Mô hình Transactional Outbox + relay worker + consumer idempotent bảo toàn tính nhất quán như thế nào và vì sao `eventId` cần giữ nguyên qua các lần retry?
+      3. Làm sao dùng `TransactionTemplate` trong test để chứng minh hành vi khi transaction nguồn commit so với rollback?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Đánh giá đúng độ tin cậy sự kiện RAM | Nhận diện được mọi điểm mất sự kiện trên `@EventListener`, `@TransactionalEventListener`, `@Async` và `@DomainEvents` |
+      | Phân biệt kịch bản nội bộ vs bền vững | Chỉ dùng in-memory event cho tác vụ nội bộ chấp nhận mất hoặc chạy trong cùng transaction, không dùng cho tích hợp tối quan trọng |
+      | Triển khai mẫu Outbox + Idempotency | Thiết kế bảng Outbox ghi chung giao dịch nghiệp vụ, giữ nguyên `eventId` khi relay và khử trùng ở phía tiêu thụ |
   - slug: events-009
     title: Mẫu transactional outbox cho thay đổi dữ liệu và công bố thông điệp
     status: WRITTEN
@@ -11068,13 +11986,40 @@ menu:
       | Khoanh vùng nút thắt độ trễ | Xác định được phần thời gian thuộc về ORM/JDBC, mạng, connection pool hay thực thi trong database. |
   - slug: performance-003
     title: Đọc execution plan và thiết kế chỉ mục theo truy vấn thực tế
-    status: ""
+    status: WRITTEN
     difficult: INTERMEDIATE
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Đọc PostgreSQL EXPLAIN (ANALYZE, BUFFERS) từ SQL thật Hibernate phát ra, thiết kế composite B-tree theo equality prefix + ORDER BY + LIMIT, covering INCLUDE, partial/expression index và keyset pagination.
+    problemSolved: Khắc phục tình trạng thêm chỉ mục đơn lẻ sai cột khiến DB vẫn quét tuần tự hoặc sort đắt đỏ, chậm do deep OFFSET, hoặc benchmark nhầm trên bảng nhỏ/chỉ nhìn cost ước lượng.
+    mechanism: B-tree composite chỉ hỗ trợ hiệu quả khi thứ tự cột khớp equality prefix rồi tới cột range/sort cùng hướng với ORDER BY; EXPLAIN (ANALYZE, BUFFERS) cho thấy nút Seq Scan, Index Only Scan (Heap Fetches), Bitmap hay Sort/Loop thực tế từ dữ liệu thật.
+    applicationValue: Tối ưu truy vấn thực chiến bằng keyset (created_at, id) < (...), duy trì thống kê ANALYZE và extended statistics, tạo chỉ mục không khóa bằng CONCURRENTLY và cân bằng chi phí ghi.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Đọc execution plan và thiết kế chỉ mục theo truy vấn thực tế**
+
+      Bài học hướng dẫn quy trình tối ưu truy vấn JPA bắt đầu từ câu SQL thực tế do Hibernate phát sinh, đọc kế hoạch thực thi `EXPLAIN (ANALYZE, BUFFERS)` trên PostgreSQL và thiết kế đúng cấu trúc chỉ mục B-tree. Bạn cũng biết cách khắc phục chậm phân trang `OFFSET` sâu, chọn covering/partial/expression index và cân nhắc chi phí ghi.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Đọc execution plan từ SQL thực của Hibernate
+      1. Trước khi chạy `EXPLAIN (ANALYZE, BUFFERS)`, cần thu thập những thông tin gì từ SQL, bind parameter và count query của Hibernate, và cần cẩn trọng gì khi dùng `ANALYZE` với lệnh ghi?
+      2. Làm sao phân biệt `cost` ước lượng với thời gian thực, tác động nhân của `loops` và các nút `Seq Scan`, `Index Scan`, `Index Only Scan` (`Heap Fetches`), `Bitmap Scan` hay `Nested Loop`/`Hash Join`?
+      3. Vì sao nhiều chỉ mục đơn cột tách rời thường không loại bỏ được bước `Sort` tốn kém cho truy vấn lọc kết hợp `ORDER BY ... LIMIT`?
+
+      ### Thiết kế B-tree tổng hợp, keyset và vận hành chỉ mục
+      1. Quy tắc sắp xếp cột trong composite B-tree (equality prefix trước, rồi tới `ORDER BY`/range và hướng sắp xếp) hoạt động ra sao, và khi nào dùng `INCLUDE` covering index, partial index hay expression index (`lower(...)`)?
+      2. Vì sao phân trang `OFFSET` sâu vẫn quét bỏ nhiều dòng ngay cả khi có index, và keyset `(created_at, id) < (...)` giải quyết triệt để như thế nào?
+      3. Thống kê `ANALYZE`, `CREATE STATISTICS`, tham số prepared statement generic plan vs custom plan và `CREATE INDEX CONCURRENTLY` đóng vai trò gì khi triển khai thực tế?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Đọc hiểu execution plan chuẩn xác | Phân tích được `EXPLAIN (ANALYZE, BUFFERS)` từ SQL thật để tìm đúng điểm nghẽn scan, heap fetch, join và sort |
+      | Thiết kế chỉ mục khớp mẫu truy vấn | Tạo đúng composite B-tree (equality + sort), covering `INCLUDE`, partial/expression index và chuyển deep paging sang keyset |
+      | Triển khai an toàn trên production | Cập nhật thống kê bảng, dùng `CREATE INDEX CONCURRENTLY` và cân đối giữa tốc độ đọc với chi phí ghi/vacuum |
   - slug: performance-004
     title: Tránh đọc toàn bảng, chọn thừa cột và đếm không cần thiết
     status: WRITTEN
@@ -11204,13 +12149,40 @@ menu:
       | Đọc dữ liệu lớn ít tốn bộ nhớ | Áp dụng DTO projection cùng keyset pagination và biết rõ giới hạn của `Stream` entity. |
   - slug: performance-008
     title: Cấu hình connection pool theo tải và thời gian giữ kết nối
-    status: ""
+    status: WRITTEN
     difficult: INTERMEDIATE
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Tính toán kích thước HikariCP theo định luật Little L = lambda x W (tần suất mượn và thời gian giữ kết nối trung bình), ngân sách tổng kết nối DB toàn cụm và rút ngắn thời gian giữ kết nối.
+    problemSolved: Ngăn hiện tượng cạn kiệt pool (connection timeout) do tăng maximum-pool-size mù quáng vượt quá ngưỡng DB, do giữ transaction qua lời gọi HTTP/OSIV, hoặc deadlock nội bộ khi dùng REQUIRES_NEW.
+    mechanism: Mỗi transaction giữ một kết nối JDBC suốt thời gian W kể cả lúc chờ CPU hoặc I/O mạng; theo L = lambda x W, giảm W (tách HTTP ra ngoài giao dịch với Propagation.NEVER và tắt open-in-view) giảm số kết nối đồng thời hiệu quả hơn nhiều so với tăng maximum-pool-size.
+    applicationValue: Giúp thiết lập chuẩn các thông số HikariCP, theo dõi metric hikaricp.connections.* qua Actuator/Micrometer và quy hoạch pool an toàn qua rolling surge và batch job.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Cấu hình connection pool theo tải và thời gian giữ kết nối**
+
+      Bài học hướng dẫn cách định cỡ và cấu hình connection pool HikariCP dựa trên lưu lượng thực tế, thời gian giữ kết nối (`usage`) và tổng ngân sách kết nối của database thay vì đoán con số tùy ý. Trọng tâm quan trọng là rút ngắn thời gian giữ kết nối bằng cách tách tác vụ mạng và lazy loading ra khỏi phạm vi giao dịch.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Định luật Little, ngân sách DB và thông số HikariCP
+      1. Thời gian xử lý request, thời gian chờ mượn pool (`acquire`), thời gian giữ kết nối (`usage`) và thời gian chạy SQL khác nhau ở đâu?
+      2. Áp dụng công thức `L = lambda * W` với tần suất mượn kết nối và thời gian giữ trung bình (không phải p99) như thế nào, và vì sao phải chia ngân sách kết nối DB cho tổng số instance tối đa cộng thêm surge rolling deploy và batch job?
+      3. Các thông số HikariCP (`maximum-pool-size`, `minimum-idle`, `connection-timeout`, `validation-timeout`, `idle-timeout`, `max-lifetime`, `keepalive-time`, `leak-detection-threshold`) và metric `hikaricp.connections.*` cho biết điều gì?
+
+      ### Rút ngắn thời gian giữ kết nối và tránh deadlock pool
+      1. Vì sao gọi HTTP/API đối tác bên trong `@Transactional` hoặc bật `spring.jpa.open-in-view=true` lại làm `W` phình to và gây cạn kiệt pool khi dịch vụ ngoài chậm?
+      2. Thiết kế tách facade `Propagation.NEVER` gọi mạng trước rồi mới gọi `readOnly` DTO reader hoặc writer transaction giúp giảm thời gian giữ kết nối như thế nào?
+      3. Vì sao gọi `REQUIRES_NEW` khi kết nối cha chưa trả về pool có thể gây tự deadlock cạn kiệt chính connection pool, và cần lưu ý gì khi chạy cùng Virtual Threads?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Tính toán pool size có cơ sở | Dùng `L = lambda * W` và tổng ngân sách kết nối DB qua nhiều replica để chọn `maximum-pool-size` hợp lý |
+      | Rút ngắn thời gian giữ kết nối | Tắt `open-in-view`, tách lời gọi HTTP/nặng ra ngoài `@Transactional` và tránh bẫy deadlock `REQUIRES_NEW` |
+      | Giám sát và tinh chỉnh HikariCP | Cấu hình đúng bộ timeout/lifetime/leak-detection của HikariCP và theo dõi metric thực tế dưới tải |
   - slug: performance-009
     title: Đo chi phí flush, dirty checking và cập nhật dư thừa
     status: WRITTEN
@@ -12835,13 +13807,40 @@ menu:
       | Kiểm thử rollback cô lập theo manager | Viết được integration test chứng minh rollback của manager này độc lập với manager còn lại |
   - slug: multiple-data-sources-005
     title: Giới hạn tính nguyên tử khi cập nhật nhiều nguồn dữ liệu
-    status: ""
+    status: WRITTEN
     difficult: INTERMEDIATE
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Vì sao mỗi JpaTransactionManager chỉ điều phối một EntityManagerFactory duy nhất dẫn tới commit cục bộ khi ghi hai DB, bác bỏ các lầm tưởng cấu hình và lựa chọn ba hướng xử lý kiến trúc.
+    problemSolved: Ngăn thảm họa mất nhất quán (một database đã commit còn database kia rollback) do tin vào rollbackFor, setRollbackOnly, @Primary hay REQUIRES_NEW để đồng bộ hai nguồn dữ liệu độc lập.
+    mechanism: Mỗi DataSource/EntityManagerFactory gắn với một JpaTransactionManager riêng; một annotation @Transactional("...") chỉ mở và điều phối giao dịch cho đúng một manager được chọn (dù lồng hai TransactionTemplate vẫn commit/rollback độc lập).
+    applicationValue: 'Giúp chọn đúng kiến trúc theo yêu cầu thực tế: gộp chung một DB, chấp nhận chi phí JTA/XA (biết giới hạn với HTTP/email) hoặc chuyển sang nhất quán sau cùng bằng Outbox + Saga + idempotency.'
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Giới hạn tính nguyên tử khi cập nhật nhiều nguồn dữ liệu**
+
+      Bài học lý giải tận gốc vì sao một `JpaTransactionManager` thông thường không thể bảo đảm tính nguyên tử khi cập nhật đồng thời hai database độc lập. Bạn sẽ nhận diện những lầm tưởng thường gặp về cấu hình `@Transactional` và đánh giá ba hướng kiến trúc thay thế gồm gộp nguồn dữ liệu, JTA/XA và nhất quán sau cùng.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Giới hạn của JpaTransactionManager và các lầm tưởng phổ biến
+      1. Vì sao `@EnableJpaRepositories(entityManagerFactoryRef, transactionManagerRef)` và `@Transactional("...")` chỉ chọn một transaction manager chứ không phối hợp hai database trong cùng một commit nguyên tử?
+      2. Khi `ordersTx` bao ngoài `inventoryTx` (hai `JpaTransactionManager` khác nhau), điều gì xảy ra nếu `inventoryTx` thành công rồi `ordersTx` gặp lỗi và rollback?
+      3. Vì sao `@Primary`, `rollbackFor`, `setRollbackOnly()`, `REQUIRES_NEW`, `NESTED`, gọi `flush()` cả hai hay `synchronized` đều không tạo ra giao dịch phân tán nguyên tử?
+
+      ### Ba hướng giải quyết và kiểm chứng trung thực
+      1. Khi nào nên ưu tiên gộp dữ liệu về chung một database, khi nào cân nhắc JTA/XA coordinator (và giới hạn của XA đối với lời gọi HTTP/email là gì)?
+      2. Mẫu nhất quán sau cùng bằng Transactional Outbox + `operationId` idempotent + bù trừ Saga xử lý lỗi một phần ra sao?
+      3. Làm sao viết integration test dùng hai `TransactionTemplate` trong `@SpringBootTest` không bọc `@Transactional` để tái hiện và kiểm chứng rủi ro partial commit?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Hiểu rõ ranh giới JpaTransactionManager | Biết rằng mỗi `JpaTransactionManager` chỉ quản lý một `EntityManagerFactory` và không có atomic cross-DB commit mặc định |
+      | Loại bỏ cấu hình hiểu nhầm | Không dựa vào `@Primary`, `rollbackFor`, `setRollbackOnly` hay `REQUIRES_NEW` để kỳ vọng rollback chéo hai DB |
+      | Chọn đúng kiến trúc và kiểm chứng | Quyết định hợp lý giữa gộp một DB, JTA/XA hoặc Outbox + Saga idempotent, kèm test hai `TransactionTemplate` |
   - slug: multiple-data-sources-006
     title: Tổng quan JTA, XA và lựa chọn bù trừ nghiệp vụ
     status: WRITTEN
@@ -13721,13 +14720,40 @@ menu:
       | Kiểm soát dirty tracking với mutable data | Áp dụng pattern thay thế value object bất biến, phân biệt dirty detection với `@DynamicUpdate` và đo benchmark bật/tắt trên workload thật |
   - slug: hibernate-extensions-009
     title: Đánh giá chi phí phụ thuộc nhà cung cấp trước khi sử dụng
-    status: ""
+    status: WRITTEN
     difficult: INTERMEDIATE
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Khung đánh giá năm tầng phụ thuộc (JPA chuẩn, Spring Data, Hibernate API/annotation, dialect SQL/kiểu dữ liệu, JDBC runtime), dấu hiệu ổn định API và cô lập phần mở rộng qua port/adapter.
+    problemSolved: Tránh áp dụng tùy tiện annotation nội bộ/@Incubating hoặc gắn chặt mô hình miền với kiểu cột đặc thù DB mà không tính chi phí nâng cấp Hibernate/SQM, di chuyển DB hay ẩn SQL ngoài kiểm soát.
+    mechanism: Mỗi phần mở rộng Hibernate (@BatchSize, @JdbcTypeCode, @Formula, @Filter, @SoftDelete, Session) tạo ra mức gắn kết riêng ở mapping, sinh SQL (SQM) hoặc runtime; cô lập sau port miền và đối chiếu với giải pháp chuẩn JPA giúp giữ chi phí thay thế trong tầm kiểm soát.
+    applicationValue: Cung cấp quy trình đánh giá chi phí-lợi ích qua ví dụ JSONB @JdbcTypeCode(SqlTypes.JSON), tách adapter chuyên biệt (như CoursePreferencesReader) và kiểm tra tính ổn định API trước khi phụ thuộc.
+    summary: |-
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Đánh giá chi phí phụ thuộc nhà cung cấp trước khi sử dụng**
+
+      Bài học cung cấp khung đánh giá có hệ thống trước khi đưa tính năng đặc thù của Hibernate hoặc cơ sở dữ liệu vào dự án Spring Data JPA. Thay vì cấm tuyệt đối hay dùng tràn lan, bạn học cách cân đo lợi ích trước mắt với chi phí nâng cấp, vận hành và khả năng cô lập phần phụ thuộc sau ranh giới kiến trúc.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Phổ phụ thuộc 5 tầng và đánh giá tính ổn định API
+      1. Năm tầng phụ thuộc từ chuẩn Jakarta Persistence, Spring Data JPA, Hibernate API/mapping tới đặc thù DB và JDBC driver khác nhau thế nào về mức độ rủi ro?
+      2. Trước khi chọn `@BatchSize`, `@JdbcTypeCode`, `@Formula`, `@Filter`, `@SoftDelete` hay unwrap `Session`, cần đối chiếu với giải pháp chuẩn nào (`JOIN FETCH`, `@EntityGraph`, `AttributeConverter`)?
+      3. Các nhãn ổn định API của Hibernate (Public API, `@Incubating`, `@Internal`, deprecated) cảnh báo điều gì cho chu kỳ nâng cấp Hibernate/Spring Boot?
+
+      ### Cô lập phần phụ thuộc và chi phí vòng đời
+      1. Với trường hợp lưu PostgreSQL JSONB bằng `@JdbcTypeCode(SqlTypes.JSON)`, cần cô lập truy vấn và tiến hóa cấu trúc JSON qua port/adapter như `CoursePreferencesReader` như thế nào để không tràn vào logic miền?
+      2. Ngoài chi phí đổi sang JPA provider hoặc RDBMS khác, những chi phí thực tế thường bị bỏ sót gồm nâng cấp phiên bản SQM/dialect, khả năng quan sát SQL và độ phức tạp test là gì?
+      3. Những tiêu chí nào quyết định phần mở rộng nào đáng dùng thẳng trên entity và phần nào phải giấu sau adapter?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Phân loại đúng mức độ phụ thuộc | Nhận diện rõ thành phần thuộc chuẩn JPA, Spring Data, Hibernate hay DB đặc thù và tránh dùng `@Internal`/`@Incubating` tùy tiện |
+      | Cân nhắc phương án chuẩn trước | So sánh tường minh giá trị mang lại của extension Hibernate so với `JOIN FETCH`, `@EntityGraph`, `AttributeConverter` hay native adapter |
+      | Cô lập và kiểm soát chi phí nâng cấp | Bọc truy vấn đặc thù sau port/adapter miền và kiểm chứng tương thích khi nâng cấp phiên bản Hibernate hoặc migration |
   - slug: hibernate-extensions-010
     title: Kiểm thử tính năng mở rộng trên phiên bản và cơ sở dữ liệu mục tiêu
     status: WRITTEN

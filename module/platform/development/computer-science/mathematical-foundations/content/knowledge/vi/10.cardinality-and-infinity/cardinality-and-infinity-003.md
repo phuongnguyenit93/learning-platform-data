@@ -219,7 +219,7 @@ Có thể xây dựng song ánh từ \(\mathbb{N}\times\mathbb{N}\) đến \(\ma
 Đặt \(s=a+b\). Trước đường chéo thứ \(s\) có:
 
 \[
-0+1+\cdots+s-1=\frac{s(s+1)}{2}
+0+1+\cdots+s=\frac{s(s+1)}{2}
 \]
 
 cặp. Trong đường chéo \(s\), nếu đi theo thứ tự \((0,s),(1,s-1),\ldots,(s,0)\), vị trí của \((a,b)\) là \(a\). Vì vậy chỉ số của cặp là:

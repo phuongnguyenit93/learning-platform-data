@@ -1,4 +1,4 @@
-# Detached Entities, Improper Merge, and EntityExistsException
+# Detached entities, improper merges, and EntityExistsException
 
 In JPA, an Entity can be in the new/transient, managed, detached, or removed state. Many errors during data updates stem from confusing these states or misusing persist/merge.
 

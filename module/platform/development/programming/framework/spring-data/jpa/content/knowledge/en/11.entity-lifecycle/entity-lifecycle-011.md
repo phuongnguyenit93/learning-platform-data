@@ -1,4 +1,4 @@
-# Designing equals, hashCode, toString, and Using Lombok Safely with Entities
+# Implementing equals, hashCode, toString, and using Lombok safely with Entities
 
 JPA entities are objects with a persistence lifecycle: they can be newly created, managed, flushed, detached, or loaded through a proxy. Therefore, equals(), hashCode(), and toString() must be designed around entity identity and lifecycle. Auto-generation approaches suitable for DTOs or value objects can cause bugs when applied verbatim to entities, especially with database-generated primary keys, bidirectional relationships, and lazy loading.
 

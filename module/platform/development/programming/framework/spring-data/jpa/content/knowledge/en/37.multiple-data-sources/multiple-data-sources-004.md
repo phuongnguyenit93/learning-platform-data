@@ -1,4 +1,4 @@
-# Selecting Transactions by TransactionManager Name
+# Selecting transactions by TransactionManager qualifier
 
 When a Spring Data JPA application connects to multiple databases, each entity/repository group can belong to its own persistence unit and its own transaction manager. Spring needs to know which transaction manager governs a service method; otherwise, the application may use the wrong default transaction manager or fail with an error when multiple beans of the same type exist.
 

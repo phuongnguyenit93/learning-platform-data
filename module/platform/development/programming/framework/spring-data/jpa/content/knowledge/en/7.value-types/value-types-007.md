@@ -1,4 +1,4 @@
-# Applying autoApply and Limitations of AttributeConverter
+# Using autoApply and converter limitations
 
 JPA AttributeConverter allows converting a data type in the Java model into a basic type that the database can store, and converting it back when reading data. When declaring **@Converter(autoApply = true)**, the provider automatically applies the converter to matching attributes in the persistence unit. This mechanism reduces repeating **@Convert** across multiple entities, but should only be used when the same Java type always shares the same storage rule.
 

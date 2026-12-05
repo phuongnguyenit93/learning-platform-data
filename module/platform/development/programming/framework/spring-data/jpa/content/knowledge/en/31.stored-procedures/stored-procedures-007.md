@@ -1,4 +1,4 @@
-# Transactions, Procedure Errors, and Database-Specific Rules
+# Transactions, procedure errors, and database-specific rules
 
 ## Objectives
 

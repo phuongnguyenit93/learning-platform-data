@@ -1,4 +1,4 @@
-# Testing Repositories with Testcontainers and Real Migrations
+# Testing Repositories with Testcontainers and real migrations
 
 A repository test running on H2 is fast and convenient, yet H2 cannot replace PostgreSQL or MySQL when an application relies on engine-specific SQL, data types, collations, constraints, locking, or runtime behavior. Testcontainers spins up a real database in Docker right when tests run. Combined with Flyway or Liquibase, the test walks through the exact startup sequence the application needs: create the database, execute migrations, validate JPA mappings, and run repository operations.
 

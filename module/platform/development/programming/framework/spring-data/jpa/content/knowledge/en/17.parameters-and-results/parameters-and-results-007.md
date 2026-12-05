@@ -1,4 +1,4 @@
-# Scalar Queries and Mapping Aggregate Values
+# Scalar queries and mapping aggregate results
 
 JPQL does not only return full Entities. A query can select a single property, a computed expression, or the result of aggregate functions such as COUNT, SUM, AVG, MIN, and MAX. These are called scalar results: each row returns a value or group of values instead of a complete Entity.
 

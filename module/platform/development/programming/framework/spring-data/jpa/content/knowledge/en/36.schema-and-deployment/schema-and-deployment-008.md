@@ -1,4 +1,4 @@
-# Managing Connection Secrets and Least Privilege for Application Accounts
+# Managing connection secrets and least-privilege database roles
 
 A Spring Data JPA application needs authentication credentials to connect to the database, yet database usernames and passwords are operational secrets. If they are stored directly in source code, committed to Git, or printed in logs, anyone without authorized database access could obtain them to read or modify data.
 

@@ -497,4 +497,4 @@ synchronized (shared) {
 - [Java SE API — `Collection.addAll`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html#addAll(java.util.Collection)): thêm các phần tử từ collection nguồn.
 - [Java SE API — `Arrays.asList`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html#asList(T...)): list kích thước cố định được hỗ trợ bởi mảng.
 - [Java SE API — `List.of`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#of(E...)): factory tạo list không sửa đổi và quy tắc từ chối `null`.
-- [Java Language Specification — Variable Arity Parameters, `8.4.1](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.1): khai báo tham số varargs.
+- [Java Language Specification — Variable Arity Parameters, 8.4.1](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.1): khai báo tham số varargs.

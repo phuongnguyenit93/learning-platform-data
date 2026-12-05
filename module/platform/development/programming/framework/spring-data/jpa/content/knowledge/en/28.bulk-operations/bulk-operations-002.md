@@ -1,4 +1,4 @@
-# JPQL UPDATE, DELETE, and @Modifying in Spring Data JPA
+# JPQL UPDATE, DELETE, and @Modifying
 
 ## 1. What is bulk DML?
 

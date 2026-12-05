@@ -1,3 +1,3 @@
-menuLevel1: Chẩn đoán lỗi
-menuLevel2: Lỗi chỉ xuất hiện lúc flush hoặc commit
+menuLevel1: Troubleshooting and Diagnostics
+menuLevel2: Errors surfacing only at flush or commit time
 status: TRANSLATE

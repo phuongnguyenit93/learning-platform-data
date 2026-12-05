@@ -1,4 +1,4 @@
-# Traversing Nested Properties and Resolving Names with Underscores
+# Nested property traversal and underscore disambiguation
 
 ## 1. Objectives
 

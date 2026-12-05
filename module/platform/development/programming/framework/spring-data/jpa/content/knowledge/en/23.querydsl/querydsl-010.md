@@ -1,4 +1,4 @@
-# Evaluating Querydsl Versions, Release Sources, and Dependency Cost
+# Evaluating Querydsl versions, forks, and dependency maintenance
 
 Querydsl is a Java library for building SQL-like queries using a fluent API and Java types generated from the domain model. With Spring Data JPA, Querydsl is useful when search conditions are composed dynamically, involve multiple AND/OR branches, joins, sorting, or pagination, while still checking property names at compile time.
 

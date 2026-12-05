@@ -1,4 +1,4 @@
-# Trying Out Create, Read, Update, and Delete Operations with Spring Data JPA
+# Running initial create, read, update, and delete operations
 
 Spring Data JPA helps Java applications interact with relational databases through repositories. Instead of manually writing basic SQL statements for every operation, you declare an entity representing the table and a repository interface. Spring Data generates the repository implementation at application startup; Hibernate typically acts as the JPA provider to translate operations on entities into SQL.
 

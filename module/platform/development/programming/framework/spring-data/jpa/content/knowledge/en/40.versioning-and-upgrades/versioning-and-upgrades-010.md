@@ -1,4 +1,4 @@
-# Building a Pre-Release Data, Transaction, and Performance Regression Suite with Spring Data JPA
+# Building pre-release data, transaction, and performance regression suites
 
 ## 1. Objective: confirming an upgrade is genuinely safe
 

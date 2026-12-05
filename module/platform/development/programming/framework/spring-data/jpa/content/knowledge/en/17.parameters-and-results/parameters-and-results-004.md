@@ -1,4 +1,4 @@
-# Distinguishing Omitted Filters, IS NULL Filters, and Value Filters
+# Distinguishing omitted filters, IS NULL checks, and value filters
 
 ## Objectives
 

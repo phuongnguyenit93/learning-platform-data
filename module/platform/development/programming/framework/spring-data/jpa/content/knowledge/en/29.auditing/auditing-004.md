@@ -1,4 +1,4 @@
-# Combining EntityGraph with Appropriate Query Methods in Spring Data JPA
+# Integrating actor tracking with the security context
 
 In Spring Data JPA, the query method determines which entities are selected, while the fetch plan determines which associations are loaded alongside those entities. If all associations are left LAZY, the application can encounter N+1 queries when reading many entities and then accessing relationships. If EAGER is set broadly, queries that do not need related data may still load too much.
 

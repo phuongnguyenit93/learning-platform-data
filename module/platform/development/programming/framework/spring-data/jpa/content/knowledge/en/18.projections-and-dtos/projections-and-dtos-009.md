@@ -1,4 +1,4 @@
-# Projections for Derived Queries, JPQL, and Native SQL in Spring Data JPA
+# Projections for derived queries, JPQL, and native SQL
 
 ## Objectives
 

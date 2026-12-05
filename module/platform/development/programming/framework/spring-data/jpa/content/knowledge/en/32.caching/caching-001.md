@@ -1,4 +1,4 @@
-# Scope and Consistency of the First-Level Cache
+# Scope and consistency of the first-level cache
 
 In JPA, the first-level cache is the persistence context associated with an `EntityManager`. It holds the entities currently being managed within the scope of the persistence context, ensuring that an entity of the same type and primary key has only one managed instance within that context. As a result, JPA can track changes via dirty checking and avoid reloading the same entity multiple times within the same management scope.
 

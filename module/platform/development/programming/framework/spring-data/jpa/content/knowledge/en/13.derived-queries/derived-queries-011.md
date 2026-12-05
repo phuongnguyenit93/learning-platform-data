@@ -1,4 +1,4 @@
-# Top, First, OrderBy, and Limiting Result Counts
+# Top, First, OrderBy, and limiting result counts
 
 ## Objectives
 

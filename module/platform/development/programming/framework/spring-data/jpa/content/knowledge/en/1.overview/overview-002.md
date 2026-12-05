@@ -1,4 +1,4 @@
-# Relationships Between Spring Data, JPA, Hibernate, JDBC, and the Database
+# Relationship between Spring Data, JPA, Hibernate, JDBC, and the database
 
 ## Objectives
 

@@ -1,4 +1,4 @@
-# Complex Mapping With @SqlResultSetMapping and @ConstructorResult
+# Complex mappings with @SqlResultSetMapping and @ConstructorResult
 
 ## Objectives
 

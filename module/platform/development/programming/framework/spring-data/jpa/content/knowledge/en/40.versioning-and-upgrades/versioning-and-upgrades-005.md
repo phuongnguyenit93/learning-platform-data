@@ -1,4 +1,4 @@
-# Checking JPQL, Native Query, and Count Query Parser Changes When Upgrading
+# Verifying JPQL, native query, and count-query parser changes
 
 When upgrading Spring Data JPA or Hibernate, existing queries can fail even if repository code has not changed. The cause can come from the parser used to analyze and rewrite queries, from the JPA provider's semantic parser, from how Spring Data generates count queries for pagination, or from the SQL executed by the database.
 

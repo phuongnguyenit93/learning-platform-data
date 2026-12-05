@@ -1,3 +1,3 @@
-menuLevel1: Collection đồng thời
-menuLevel2: ConcurrentLinkedQueue và hàng đợi không chặn
-status: ''
+menuLevel1: Concurrent Collections
+menuLevel2: ConcurrentLinkedQueue and Non-Blocking Queues
+status: TRANSLATE

@@ -1,4 +1,4 @@
-# Replacing Deprecated APIs like getOne, getById, and Batch Delete Methods in Spring Data JPA
+# Replacing deprecated APIs like getOne, getById, and legacy batch deletes
 
 Spring Data JPA added clearer APIs for obtaining an entity reference and standardized the names of batch delete methods. When upgrading a project, calls such as getOne(), getById(), and deleteInBatch() may trigger deprecation warnings. Simply renaming the method is not enough: you must preserve the intended semantics of the old operation, especially distinguishing obtaining a reference from verifying that an entity exists, and distinguishing individual entity deletion from bulk delete.
 

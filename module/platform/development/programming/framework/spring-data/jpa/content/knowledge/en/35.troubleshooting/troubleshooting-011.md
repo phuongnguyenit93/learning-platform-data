@@ -1,4 +1,4 @@
-# DataAccessException and Spring's Exception Translation Mechanism
+# DataAccessException and Spring exception translation
 
 Spring provides `DataAccessException` so applications can handle data access errors using a unified hierarchy with minimal coupling to a specific JDBC driver or JPA provider. Rather than forcing services to understand `SQLException`, `SQLIntegrityConstraintViolationException`, or Hibernate-specific exceptions, Spring can translate technology-specific errors into Spring DAO exception types.
 

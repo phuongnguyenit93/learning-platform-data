@@ -1,4 +1,4 @@
-# FetchType, Proxies, and Relationship Access Timing in Spring Data JPA
+# FetchType, proxies, and when associations are loaded
 
 In JPA, relationships between entities can be loaded together with the root entity or only when the application actually accesses them. The two primary strategies are **EAGER** and **LAZY**. Hibernate typically uses proxies for entity references and collection wrappers to defer reading data. This mechanism helps avoid loading the entire object graph when unnecessary, but it also introduces issues such as N+1 queries or `LazyInitializationException` if a relationship is accessed after the `PersistenceContext` has closed.
 

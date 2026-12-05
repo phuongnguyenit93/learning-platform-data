@@ -1,4 +1,4 @@
-# Reading Results with Stream<T> Within Transaction Boundaries
+# Consuming Stream<T> results within a transaction
 
 ## Objectives
 

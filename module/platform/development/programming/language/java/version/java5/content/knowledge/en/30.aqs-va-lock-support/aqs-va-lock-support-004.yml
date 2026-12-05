@@ -1,3 +1,3 @@
-menuLevel1: AQS và LockSupport
-menuLevel2: Các điểm mở rộng tryAcquire, tryRelease và biến thể shared
-status: ''
+menuLevel1: AQS and LockSupport
+menuLevel2: 'Template Methods: tryAcquire, tryRelease, and Shared Variants'
+status: TRANSLATE

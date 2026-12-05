@@ -47,9 +47,9 @@ Hai mảng `first` và `second` có cùng nội dung nên `Arrays.hashCode` tr�
 
 Với các overload mảng, kết quả được xây dựng từ hash của các phần tử theo thứ tự. Có thể hình dung dạng tổng quát:
 
-[
-h_0 = 1,qquad h_{i+1} = 31h_i + e_i
-]
+$$
+h_0 = 1,\qquad h_{i+1} = 31h_i + e_i
+$$
 
 Trong đó `e_i` là giá trị hash tương ứng của phần tử tại vị trí `i`. Với phần tử tham chiếu, `null` đóng góp `0`, phần tử khác dùng `hashCode()`. Với primitive, API áp dụng cách chuyển đổi/hash phù hợp kiểu dữ liệu; ví dụ `long` được kết hợp hai nửa 32 bit, `float` và `double` dùng biểu diễn bit theo quy tắc của lớp wrapper.
 
@@ -217,15 +217,15 @@ Không dùng `Arrays.deepEquals` với `Arrays.hashCode` cho cùng một mô hì
 
 Hợp đồng chỉ yêu cầu:
 
-[
-a 	ext{ bằng } b implies hash(a) = hash(b)
-]
+$$
+a \text{ bằng } b \implies \operatorname{hash}(a) = \operatorname{hash}(b)
+$$
 
 Chiều ngược lại **không đúng**:
 
-[
-hash(a) = hash(b) centernotimplies a 	ext{ bằng } b
-]
+$$
+\operatorname{hash}(a) = \operatorname{hash}(b) \not\implies a \text{ bằng } b
+$$
 
 Hai mảng khác nội dung vẫn có thể va chạm hash. Vì vậy:
 

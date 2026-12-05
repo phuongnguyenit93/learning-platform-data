@@ -1,4 +1,4 @@
-# Counting Affected Rows and Verifying Update Conditions
+# Checking affected row counts and verifying update predicates
 
 ## 1. Objectives
 

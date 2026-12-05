@@ -1,3 +1,3 @@
-menuLevel1: Phân tích khấu hao
-menuLevel2: Phân biệt khấu hao với trung bình theo phân bố đầu vào
-status: ''
+menuLevel1: Amortized Analysis
+menuLevel2: Distinguishing amortized cost from average-case over input distributions
+status: TRANSLATE

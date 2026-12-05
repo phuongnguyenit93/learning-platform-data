@@ -1,4 +1,4 @@
-# Building Type-Safe Predicates with Q-Types in Spring Data JPA
+# Building type-safe predicates with Q-types
 
 Querydsl is a library for building queries with a compile-time type-safe Java API. With Spring Data JPA, Querydsl generates Q-type classes from entities. Instead of writing property names as strings like name or createdAt, query code references the corresponding typed properties directly, such as QCustomer.customer.name and QCustomer.customer.createdAt.
 

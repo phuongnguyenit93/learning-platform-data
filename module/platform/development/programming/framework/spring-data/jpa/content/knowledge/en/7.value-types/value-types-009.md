@@ -1,4 +1,4 @@
-# Choosing Standard JPA Types or Provider-Specific Types
+# Choosing standard JPA types vs provider-specific types
 
 When mapping Entity attributes, developers must choose Java types and mapping strategies suited to the business data, database, and JPA provider. There are two main approaches: using types and annotations standardized by Jakarta Persistence to improve portability across database engines, or using provider-specific types/annotations such as Hibernate extensions to leverage database-specific features.
 

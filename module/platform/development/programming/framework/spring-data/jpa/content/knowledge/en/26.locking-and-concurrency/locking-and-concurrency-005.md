@@ -1,4 +1,4 @@
-# Applying @Lock to Queries and Redeclared CRUD Methods
+# Applying @Lock to queries and redeclared CRUD methods
 
 Spring Data JPA lets you specify a JPA lock mode directly on repository methods using the `@Lock` annotation. This annotation can be used on derived query methods, queries declared with `@Query`, and even inherited CRUD methods redeclared in the repository interface. As a result, the application can request pessimistic locks or optimistic lock checks when reading data within a transaction.
 

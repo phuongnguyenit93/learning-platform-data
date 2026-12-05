@@ -1,4 +1,4 @@
-# matchingAll, matchingAny, and Per-Property Customization
+# matchingAll, matchingAny, and per-property matchers
 
 Spring Data JPA provides **Query by Example (QBE)** to build queries from a sample entity (probe). Instead of writing a repository method for every combination of search criteria, the application creates an object containing the values to search for, configures an **ExampleMatcher**, and passes an **Example** to the repository.
 

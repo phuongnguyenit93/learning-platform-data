@@ -1,3 +1,3 @@
-menuLevel1: Sự kiện
-menuLevel2: Phương thức Repository có tham gia công bố sự kiện và các ngoại lệ
+menuLevel1: Domain Events
+menuLevel2: Repository methods that publish domain events and edge cases
 status: TRANSLATE

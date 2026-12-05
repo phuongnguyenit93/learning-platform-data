@@ -1,4 +1,4 @@
-# XML Configuration, persistence.xml, and Applicability in Legacy Systems
+# XML configuration, persistence.xml, and legacy system scope
 
 ## 1. Why Do Legacy Systems Often Have XML-Based JPA Configuration?
 

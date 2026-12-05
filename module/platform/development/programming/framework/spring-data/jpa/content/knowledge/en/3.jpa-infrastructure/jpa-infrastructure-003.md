@@ -1,4 +1,4 @@
-# Spring Boot JPA Auto-Configuration Mechanism
+# Spring Boot JPA auto-configuration
 
 ## Objectives
 

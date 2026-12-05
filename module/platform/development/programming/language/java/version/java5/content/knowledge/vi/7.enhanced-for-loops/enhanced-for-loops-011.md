@@ -887,10 +887,10 @@ Trước khi đưa for-each lồng nhau vào mã sản phẩm, tự kiểm tra:
 
 ## Tài liệu tham khảo chính thức
 
-- [Java Language Specification — `14.14.2 Enhanced for Statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.14.2): cú pháp và ngữ nghĩa của enhanced for.
-- [Java Language Specification — `14.15 `break` Statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.15): đích điều khiển và labeled break.
-- [Java Language Specification — `14.16 `continue` Statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.16): đích điều khiển và labeled continue.
-- [Java Language Specification — `14.7 Labeled Statements](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.7): phạm vi và quy tắc của nhãn.
+- [Java Language Specification — §14.14.2 Enhanced for Statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.14.2): cú pháp và ngữ nghĩa của enhanced for.
+- [Java Language Specification — §14.15 `break` Statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.15): đích điều khiển và labeled break.
+- [Java Language Specification — §14.16 `continue` Statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.16): đích điều khiển và labeled continue.
+- [Java Language Specification — §14.7 Labeled Statements](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.7): phạm vi và quy tắc của nhãn.
 - [Java SE API — `Iterable<T>`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Iterable.html): hợp đồng tạo iterator cho for-each.
 - [Java SE API — `Iterator<E>`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Iterator.html): duyệt và xóa phần tử qua iterator.
 - [Java SE API — `Collection<E>`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html): các phép toán như `removeIf`.

@@ -1,4 +1,4 @@
-# Asynchronous Queries with @Async and Limitations of Synchronous JPA
+# Asynchronous queries with @Async and synchronous JPA limits
 
 ## 1. Why Run Queries Asynchronously?
 

@@ -1,4 +1,4 @@
-# Static Metamodel and Reducing Property Name Errors During Refactoring in Spring Data JPA
+# Static metamodel for refactoring-safe attribute references
 
 JPA provides the **static metamodel** (canonical metamodel) to reference entities and attributes through typed Java fields instead of property-name strings. Metamodel classes are typically generated automatically at compile time with conventional names like `Product_` and `Category_`. When using the Criteria API or Spring Data JPA `Specification`, you can write `root.get(Product_.name)` instead of `root.get("name")`.
 

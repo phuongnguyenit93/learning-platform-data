@@ -1,4 +1,4 @@
-# Identifying N+1 Queries from SQL Counts and Query Shapes
+# Spotting N+1 queries from SQL counts and result shapes
 
 ## 1. What Is an N+1 Query?
 

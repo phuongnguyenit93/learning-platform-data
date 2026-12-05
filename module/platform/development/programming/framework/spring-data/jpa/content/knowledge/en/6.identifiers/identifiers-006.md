@@ -1,4 +1,4 @@
-# Application-Assigned Keys and How Spring Data Detects New Entities
+# Application-assigned keys and how Spring Data detects new entities
 
 ## Objectives
 

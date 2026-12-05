@@ -1,4 +1,4 @@
-# Defining @NamedStoredProcedureQuery and Procedure Parameters
+# Defining @NamedStoredProcedureQuery and procedure parameters
 
 A stored procedure is a procedure defined and executed in the database. Spring Data JPA lets you invoke this procedure via a repository; Jakarta Persistence provides mechanisms to declare mappings with `@NamedStoredProcedureQuery` or create a `StoredProcedureQuery` directly through `EntityManager`.
 

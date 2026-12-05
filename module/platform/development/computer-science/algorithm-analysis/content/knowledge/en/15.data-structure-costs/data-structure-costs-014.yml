@@ -1,3 +1,3 @@
-menuLevel1: Chi phí cấu trúc dữ liệu
-menuLevel2: Không coi thao tác thư viện là hằng số chỉ vì có một lời gọi
-status: ''
+menuLevel1: Data Structure Costs
+menuLevel2: Never treating library calls as constant time merely because they are a single call
+status: TRANSLATE

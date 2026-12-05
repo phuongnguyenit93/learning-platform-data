@@ -1,4 +1,4 @@
-+# Tổng chi phí khi các mức bằng nhau, tăng dần hoặc giảm dần
+# Tổng chi phí khi các mức bằng nhau, tăng dần hoặc giảm dần
 
 ## Mục tiêu học tập
 

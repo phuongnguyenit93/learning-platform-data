@@ -1,4 +1,4 @@
-# Limiting Page Size and Controlling Allowed Sort Properties
+# Capping page size and allowlisting sortable properties
 
 Spring Data JPA supports accepting `Pageable` and `Sort` to paginate and sort results. When these values arrive from an HTTP request, the application needs to control two things: **how many records each request is allowed to fetch at most** and **which properties clients are allowed to sort by**.
 

@@ -1,4 +1,4 @@
-# Cache Invalidation When Updating from JPA and External Systems
+# Cache invalidation on updates from JPA and external systems
 
 ## 1. The problem: data has changed, yet the application still reads stale values
 

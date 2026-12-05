@@ -1,4 +1,4 @@
-# Overriding Mappings with @AttributeOverride and @AssociationOverride
+# Overriding mappings with @AttributeOverride and @AssociationOverride
 
 ## Objectives
 

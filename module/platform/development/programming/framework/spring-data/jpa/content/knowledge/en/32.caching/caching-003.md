@@ -1,4 +1,4 @@
-# Cache Access Policies for Mutable Entities in Spring Data JPA
+# Cache concurrency strategies for mutable Entities
 
 ## Objectives
 

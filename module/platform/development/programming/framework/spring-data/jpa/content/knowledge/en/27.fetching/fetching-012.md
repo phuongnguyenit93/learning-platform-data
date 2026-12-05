@@ -1,4 +1,4 @@
-# Choosing a Fetch Plan by Screen, DTO, and Transaction
+# Choosing fetch plans per view, DTO, and transaction
 
 **Module:** Spring Data JPA  
 **Knowledge Group:** Data Fetching

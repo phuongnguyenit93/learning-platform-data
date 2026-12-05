@@ -1,3 +1,3 @@
-menuLevel1: Nhiều nguồn dữ liệu
-menuLevel2: Truyền ngữ cảnh khách hàng và ngăn rò rỉ dữ liệu chéo
+menuLevel1: Multiple DataSources and Multi-Tenancy
+menuLevel2: Propagating tenant context and preventing cross-tenant leaks
 status: TRANSLATE

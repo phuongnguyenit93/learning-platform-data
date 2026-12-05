@@ -1,4 +1,4 @@
-# Comparing Generated SQL and Relationship Fetching Behavior After an Upgrade
+# Comparing generated SQL and association fetching after upgrades
 
 ## 1. Objective: verify actual behavior, not just application startup
 

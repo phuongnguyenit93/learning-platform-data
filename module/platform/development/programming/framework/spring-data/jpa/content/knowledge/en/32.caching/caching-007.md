@@ -1,4 +1,4 @@
-# Distinguishing JPA Cache from Spring Cache
+# Distinguishing JPA caching from Spring Cache
 
 ## 1. Why are they all called "cache" yet serve different roles?
 

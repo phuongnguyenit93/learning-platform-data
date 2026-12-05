@@ -1,4 +1,4 @@
-# Distinguishing Service Unit Tests and Repository Integration Tests in Spring Data JPA
+# Service unit tests vs Repository integration tests
 
 ## Lesson Objectives
 

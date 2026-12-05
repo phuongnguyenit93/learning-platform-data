@@ -1,4 +1,4 @@
-# Parameter and Result Nullability Across Spring Data Versions
+# Parameter and result nullability across Spring Data versions
 
 Nullability specifies whether a parameter or return value is permitted to be `null`. In Spring Data, this contract directly affects how repository methods are declared, how missing records are handled, how optional parameters are passed, and whether violations can be caught at method invocation time.
 

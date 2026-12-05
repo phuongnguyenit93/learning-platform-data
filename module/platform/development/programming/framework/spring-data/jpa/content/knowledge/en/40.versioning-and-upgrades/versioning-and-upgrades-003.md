@@ -1,4 +1,4 @@
-# Repository Hierarchy and Method Contract Changes Across Version Lines
+# Repository hierarchy and method contract changes across versions
 
 ## 1. Why check repositories when upgrading?
 

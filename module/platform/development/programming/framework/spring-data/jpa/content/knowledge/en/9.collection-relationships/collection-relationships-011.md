@@ -1,4 +1,4 @@
-# Risks of Cascading Deletions and Redundant Updates in Large Relationships
+# Cascading delete risks and redundant updates in large collections
 
 ## 1. The Problem When a Relationship Has Many Elements
 

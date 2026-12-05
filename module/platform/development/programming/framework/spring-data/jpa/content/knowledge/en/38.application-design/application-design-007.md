@@ -1,4 +1,4 @@
-# Choosing Between Derived Queries, JPQL, Specifications, Querydsl, or Native SQL
+# Choosing derived queries, JPQL, Specification, Querydsl, or native SQL
 
 Spring Data JPA provides several ways to build queries. Each approach solves a different kind of need: **derived queries** fit simple conditions, **JPQL** fits fixed queries needing clear control, **Specifications** fit dynamic filters, **Querydsl** offers a compile-time type-safe query API, and **native SQL** targets cases requiring database-specific features or optimizations.
 

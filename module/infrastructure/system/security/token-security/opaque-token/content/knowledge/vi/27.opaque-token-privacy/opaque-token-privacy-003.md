@@ -98,7 +98,7 @@ Các ranh giới:
 
 ## 4. Các trường của RFC 7662: trường nào bắt buộc?
 
-[RFC 7662 `2.2](https://www.rfc-editor.org/rfc/rfc7662.html#section-2.2) định nghĩa `active` là **bắt buộc**; nhiều trường còn lại là **tùy chọn**.
+[RFC 7662 Mục 2.2](https://www.rfc-editor.org/rfc/rfc7662.html#section-2.2) định nghĩa `active` là **bắt buộc**; nhiều trường còn lại là **tùy chọn**.
 
 | Trường | Trạng thái theo RFC 7662 | Ý nghĩa | Rủi ro riêng tư |
 | --- | --- | --- | --- |
@@ -205,7 +205,7 @@ Việc phân biệt này giúp giảm **token enumeration** và giảm lượng 
 
 Introspection endpoint là một **API bảo mật**, không phải endpoint công khai để ai biết token cũng lấy được thông tin người dùng.
 
-[RFC 7662 `4](https://www.rfc-editor.org/rfc/rfc7662.html#section-4) yêu cầu AS **xác thực protected resources** cần truy cập introspection và **nên** chỉ cho phép protected resources được ủy quyền riêng gọi endpoint.
+[RFC 7662 Mục 4](https://www.rfc-editor.org/rfc/rfc7662.html#section-4) yêu cầu AS **xác thực protected resources** cần truy cập introspection và **nên** chỉ cho phép protected resources được ủy quyền riêng gọi endpoint.
 
 Các phương thức có thể dùng theo triển khai:
 
@@ -288,7 +288,7 @@ Health introspection:  sub = global-user-42
 
 Nếu nhiều RS hoặc đơn vị xử lý log có quyền chia sẻ dữ liệu, `global-user-42` trở thành **khóa nối dữ liệu** giữa dịch vụ. Ngay cả ID ngẫu nhiên không tiết lộ tên thật cũng có thể tạo khả năng liên kết.
 
-Vì vậy RFC 7662 `5 đề cập biện pháp **opaque service-specific strings**, có thể trả **định danh khác nhau cho mỗi protected resource**.
+Vì vậy RFC 7662 Mục 5 đề cập biện pháp **opaque service-specific strings**, có thể trả **định danh khác nhau cho mỗi protected resource**.
 
 Ví dụ privacy-preserving hơn:
 
@@ -437,7 +437,7 @@ scope (internal full set):
 
 RS Orders chỉ cần `orders:read`. Nếu AS trả toàn bộ scope, Orders có thể biết subject có quan hệ với Billing/Reports mà không có nhu cầu nghiệp vụ.
 
-RFC 7662 `2.2 cho phép AS **trả phản hồi khác nhau cho những RS khác nhau**, ví dụ giới hạn scopes được trả cho từng protected resource.
+RFC 7662 Mục 2.2 cho phép AS **trả phản hồi khác nhau cho những RS khác nhau**, ví dụ giới hạn scopes được trả cho từng protected resource.
 
 Một projection:
 
@@ -1477,7 +1477,7 @@ Có thể là **metadata privacy incident**; cần đánh giá phạm vi dữ li
 
 ## 44. Tài liệu tham khảo
 
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662.html): nguồn chính; `2.2 mô tả fields/response theo caller, `4 bảo vệ endpoint/cache, `5 Privacy Considerations và service-specific subject identifiers.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662.html): nguồn chính; Mục 2.2 mô tả fields/response theo caller, Mục 4 bảo vệ endpoint/cache, Mục 5 Privacy Considerations và service-specific subject identifiers.
 - [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749.html): client, AS, RS, access token, grant, client authentication và scope.
 - [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html): bearer token và yêu cầu bảo vệ credential khi dùng ở HTTP.
 - [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009.html): thu hồi token và tác động tới trạng thái introspection.

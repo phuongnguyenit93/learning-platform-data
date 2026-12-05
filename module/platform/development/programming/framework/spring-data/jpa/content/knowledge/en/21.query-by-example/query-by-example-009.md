@@ -1,4 +1,4 @@
-# Choosing Query by Example for Simple Search Forms
+# Choosing Query by Example for simple search forms
 
 ## Objective
 

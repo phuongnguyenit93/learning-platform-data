@@ -1,3 +1,3 @@
-menuLevel1: SQL thuần
-menuLevel2: Ràng buộc tham số an toàn và tránh ghép SQL từ đầu vào
+menuLevel1: Native SQL Queries
+menuLevel2: Safe parameter binding and preventing SQL injection
 status: TRANSLATE

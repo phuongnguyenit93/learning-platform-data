@@ -1,4 +1,4 @@
-# Measuring Flush Cost, Dirty Checking, and Redundant Updates in Spring Data JPA
+# Measuring flush overhead, dirty checking, and redundant updates
 
 ## 1. Objectives and Cost Model
 

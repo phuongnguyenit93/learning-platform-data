@@ -1,4 +1,4 @@
-# Batch Fetching, @BatchSize, and Hibernate-Specific Configuration
+# Batch fetching, @BatchSize, and Hibernate configuration
 
 ## 1. Objectives
 

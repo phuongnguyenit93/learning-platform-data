@@ -1,3 +1,3 @@
-menuLevel1: Khởi tạo
-menuLevel2: Cấu hình ghi nhật ký SQL và tham số truy vấn theo môi trường
-status: ''
+menuLevel1: Getting Started
+menuLevel2: Configuring SQL logging and bind-parameter tracing per environment
+status: TRANSLATE

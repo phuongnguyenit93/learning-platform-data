@@ -1,4 +1,4 @@
-# Designing equals and hashCode for Composite Keys
+# Implementing equals and hashCode for composite keys
 
 In JPA, a composite primary key is formed from two or more properties. For example, a line item in a purchase order may be identified by the pair of order ID and line number. When representing a composite key with a Java class, that class must implement equals() and hashCode() properly so two key objects holding the same values are treated as the same key.
 

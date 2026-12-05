@@ -1,4 +1,4 @@
-# Scoping Delete Operations with Specifications and the Impact of Bulk Deletes in Spring Data JPA
+# Limits of Specification-based deletes and bulk delete impact
 
 Spring Data JPA lets you use Specifications to construct dynamic delete conditions without writing a dedicated repository method for every filter combination. The `delete(spec)` method uses JPA `CriteriaDelete` to perform a bulk delete directly in the database.
 

@@ -1,4 +1,4 @@
-# Repository Detection When Multiple Spring Data Modules Coexist
+# Repository disambiguation across multiple Spring Data modules
 
 A Spring Boot application can use multiple Spring Data modules at the same time—for example, Spring Data JPA to work with PostgreSQL and Spring Data MongoDB to work with MongoDB. When only one Spring Data module is present, repository discovery is straightforward. When multiple modules appear on the classpath together, Spring Data needs to determine which store each repository belongs to so it can create the right proxy type and connect to the right storage infrastructure.
 

@@ -1,4 +1,4 @@
-# Creating a Spring Boot Application with Spring Data JPA and a JDBC Driver
+# Creating a Spring Boot app with Spring Data JPA and a JDBC driver
 
 This lesson guides you through creating a Spring Boot application with a book management API, using Spring Data JPA for data operations and H2 as a sample database via a JDBC driver. The example uses Java 17, Maven, and Spring Boot 3.5.0. Once completed, the application can create, read, update, delete, and search for books by author.
 

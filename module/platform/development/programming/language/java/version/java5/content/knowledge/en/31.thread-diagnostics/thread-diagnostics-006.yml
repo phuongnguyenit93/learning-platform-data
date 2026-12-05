@@ -1,3 +1,3 @@
-menuLevel1: Chẩn đoán luồng
-menuLevel2: UncaughtExceptionHandler của luồng và bộ xử lý mặc định
-status: ''
+menuLevel1: Thread Diagnostics
+menuLevel2: Thread.UncaughtExceptionHandler and Default Exception Handling
+status: TRANSLATE

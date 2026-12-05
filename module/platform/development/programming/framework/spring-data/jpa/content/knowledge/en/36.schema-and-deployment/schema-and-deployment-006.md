@@ -1,4 +1,4 @@
-# Changing Columns, Indexes, and Constraints While Remaining Deployment-Compatible
+# Backward-compatible column, index, and constraint changes
 
 Changing a database schema in a running application requires coordinating migrations with the lifecycle of application versions. An ALTER TABLE statement may be valid SQL yet still break the system if older instances are still running, a background worker is processing messages, or an un-redeployed job still accesses the old column.
 

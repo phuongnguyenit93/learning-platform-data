@@ -1,4 +1,4 @@
-# Hibernate Statistics, SQL Monitoring Tools, and Operational Metrics
+# Hibernate statistics, SQL tracers, and operational metrics
 
 ## Objectives
 

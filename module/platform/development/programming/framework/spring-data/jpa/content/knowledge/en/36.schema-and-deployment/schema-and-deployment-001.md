@@ -1,4 +1,4 @@
-# Distinguishing JPA Schema Generation from Migration Management in Spring Data JPA
+# JPA schema generation vs managed migrations
 
 ## 1. Database Schema and the Role of JPA
 

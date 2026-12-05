@@ -1,4 +1,4 @@
-# Wildcards, Escaping, and Differences When Passing Null in Spring Data JPA Queries
+# Wildcards, escaping, and behavior with null arguments
 
 When searching by name, applications often need to support partial string matching, such as finding all customers whose name contains "An". In SQL and JPQL, the LIKE operator uses two important wildcards: the percent sign (%) matches zero or more characters, while the underscore (_) matches exactly one character. Users might want to search for the literal % or _ characters themselves, whereas the database interprets them as pattern wildcards.
 

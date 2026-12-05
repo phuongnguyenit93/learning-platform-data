@@ -1,4 +1,4 @@
-# Many-to-Many Mapping with @ManyToMany and @JoinTable
+# Many-to-many mapping with @ManyToMany and @JoinTable
 
 A many-to-many relationship occurs when one record of an Entity can be associated with multiple records of another Entity, while each record on the other side can also be associated with multiple records on the first side. For example, a post has many tags, and a tag can be used across many posts.
 

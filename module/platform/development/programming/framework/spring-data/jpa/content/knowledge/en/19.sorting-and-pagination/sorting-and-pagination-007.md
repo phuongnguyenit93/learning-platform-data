@@ -1,4 +1,4 @@
-# Paginating with Relationship Joins and Avoiding Duplicate Counts
+# Paginating across joins and avoiding duplicate counts
 
 ## 1. Why Do JOINs Affect Pagination?
 

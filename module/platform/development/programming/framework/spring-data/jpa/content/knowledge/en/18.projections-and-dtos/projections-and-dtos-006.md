@@ -1,4 +1,4 @@
-# Constructor-Based DTOs and Constructor Selection with @PersistenceCreator
+# Constructor-based DTOs and selecting constructors with @PersistenceCreator
 
 ## 1. What Is a DTO Projection?
 

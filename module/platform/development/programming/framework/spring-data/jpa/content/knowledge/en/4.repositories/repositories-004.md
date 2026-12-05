@@ -1,4 +1,4 @@
-# Entity Type and Identifier Type in Repository Declarations
+# Entity and identifier types in Repository declarations
 
 When declaring a Spring Data JPA Repository, the two most important generic types are the **Entity type** and the **Identifier (ID) type**. They tell Spring Data which entity the Repository manages and what Java data type it accepts when finding, checking, or deleting a record by primary key.
 

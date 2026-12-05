@@ -1,4 +1,4 @@
-# Testing Page, Count Queries, Projections, and Empty Result Cases
+# Testing Page, count queries, projections, and empty results
 
 ## 1. Goals of Paginated Query Testing
 

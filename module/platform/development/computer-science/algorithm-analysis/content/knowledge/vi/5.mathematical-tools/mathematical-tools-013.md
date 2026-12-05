@@ -438,7 +438,7 @@ Một số kết quả sau xuất hiện thường xuyên:
 | \(\lim_{n\to\infty}n^a/c^n=0\), \(c>1\) | Hàm mũ vượt đa thức |
 | \(\lim_{n\to\infty}(1+1/n)^n=e\) | Giới hạn cơ bản liên quan đến số \(e\) |
 | \(\lim_{n\to\infty}(1+c/n)^n=e^c\) | Dạng giới hạn mũ thường gặp |
-| \(\lim_{n\to\infty}\log_a n/\log_b n=\log_b a\) | Đổi cơ số logarit chỉ tạo hệ số hằng |
+| \(\lim_{n\to\infty}\log_a n/\log_b n=\log_a b\) | Đổi cơ số logarit chỉ tạo hệ số hằng |
 
 Với \(a>0\), \(k>0\), \(c>1\), các kết quả về logarit và hàm mũ là công cụ quan trọng để chứng minh thứ bậc tăng trưởng. Chúng cũng giúp rút gọn các biểu thức trong hệ thức truy hồi và tổng vòng lặp.
 

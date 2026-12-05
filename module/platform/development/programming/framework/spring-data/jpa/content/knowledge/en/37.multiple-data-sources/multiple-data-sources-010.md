@@ -1,4 +1,4 @@
-# Testing Routing, Transactions, and Data Isolation
+# Testing routing, transactions, and tenant isolation
 
 ## 1. Objectives
 

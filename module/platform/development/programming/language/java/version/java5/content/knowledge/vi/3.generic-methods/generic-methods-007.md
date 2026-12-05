@@ -486,10 +486,10 @@ Bạn cần viết phương thức chỉ gọi `description()` trên đối số
 
 ### Tài liệu chuẩn để đào sâu
 
-- [Java Language Specification — `4.4 Type Variables](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.4): cú pháp và tính hợp lệ của các bound.
-- [Java Language Specification — `4.6 Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6): quy tắc xóa kiểu về bound đầu tiên.
-- [Java Language Specification — `4.9 Intersection Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.9): tính chất của giao nhiều kiểu.
-- [Java Language Specification — `8.4.4 Generic Methods](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.4): khai báo tham số kiểu tại phương thức.
+- [Java Language Specification — §4.4 Type Variables](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.4): cú pháp và tính hợp lệ của các bound.
+- [Java Language Specification — §4.6 Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6): quy tắc xóa kiểu về bound đầu tiên.
+- [Java Language Specification — §4.9 Intersection Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.9): tính chất của giao nhiều kiểu.
+- [Java Language Specification — §8.4.4 Generic Methods](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.4): khai báo tham số kiểu tại phương thức.
 - [`javac` — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): tùy chọn biên dịch và mức `--release`.
 
 Trong công việc hiện nay, khả năng diễn đạt **một kiểu phải đồng thời thỏa nhiều contract** vẫn là lý do cốt lõi để dùng intersection bounds. Ghi nhớ ba điểm kỹ thuật: **dùng `&` để nối bound, đặt lớp trước giao diện, và giữ ổn định bound đầu tiên trong API công khai vì ảnh hưởng của type erasure**.

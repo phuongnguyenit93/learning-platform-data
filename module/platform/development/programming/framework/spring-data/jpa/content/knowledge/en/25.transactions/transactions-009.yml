@@ -1,3 +1,3 @@
-menuLevel1: Giao dịch
-menuLevel2: Timeout, flush và thời điểm phát sinh lỗi ràng buộc
+menuLevel1: Transactions
+menuLevel2: Timeouts, flush timing, and when constraint errors surface
 status: TRANSLATE

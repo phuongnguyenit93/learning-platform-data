@@ -1,4 +1,4 @@
-# Essential Java, SQL, and Spring Prerequisites Before Getting Started
+# Java, SQL, and Spring prerequisites
 
 This lesson helps you identify the foundational skills needed before learning Spring Data JPA. Spring Data JPA makes working with relational data more convenient, but to understand repositories, entities, queries, and transactions, you need a solid grasp of three layers of knowledge: Java to model data and write applications, SQL to understand relational databases, and Spring to understand how application components are created and coordinated.
 

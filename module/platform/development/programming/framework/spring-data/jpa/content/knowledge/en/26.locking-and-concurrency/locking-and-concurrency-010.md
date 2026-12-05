@@ -1,4 +1,4 @@
-# Concurrency Testing for Inventory, Balances, and Reservations
+# Concurrency testing for inventory, balances, and reservations
 
 ## Objectives
 

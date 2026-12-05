@@ -1076,10 +1076,10 @@ Trước khi chọn kiểu trả về cho một phương thức override:
 
 ## 17. Tài liệu tham khảo
 
-- [Java Language Specification `8.4.5 — Method Result](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.5): định nghĩa return-type-substitutable và tính tương thích của kết quả phương thức.
-- [Java Language Specification `8.4.8.3 — Requirements in Overriding and Hiding](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.8.3): các điều kiện của override, gồm kiểu trả về, truy cập và checked exceptions.
-- [Java Language Specification `9.4.1.2 — Overriding by Instance Methods](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.4.1.2): quy tắc phương thức interface được override.
-- [Java Language Specification `4.10 — Subtyping](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.10): quan hệ subtype của kiểu tham chiếu, generic/wildcard và mảng.
+- [Java Language Specification 8.4.5 — Method Result](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.5): định nghĩa return-type-substitutable và tính tương thích của kết quả phương thức.
+- [Java Language Specification 8.4.8.3 — Requirements in Overriding and Hiding](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.8.3): các điều kiện của override, gồm kiểu trả về, truy cập và checked exceptions.
+- [Java Language Specification 9.4.1.2 — Overriding by Instance Methods](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.4.1.2): quy tắc phương thức interface được override.
+- [Java Language Specification 4.10 — Subtyping](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.10): quan hệ subtype của kiểu tham chiếu, generic/wildcard và mảng.
 - [Java SE 25 API — `java.lang.reflect.Method`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html): `isBridge()` và `isSynthetic()` khi xử lý method qua reflection.
 
 **Ghi nhớ:** Covariant return trong Java cho phép **override một phương thức trả về kiểu tham chiếu cụ thể hơn**, miễn tương thích hợp đồng của cha. Compiler dựa vào **kiểu tĩnh của receiver** để xác định kiểu biểu thức gọi, còn JVM dùng **đối tượng runtime** để chọn implementation. Hãy tận dụng nó cho factory, copy, specialized service và fluent API, nhưng luôn tôn trọng generic invariance, tính thay thế và ranh giới tương thích của public API.

@@ -154,7 +154,7 @@ Trong ví dụ, `Authorization` là **HTTP Basic để xác thực OAuth client 
 
 ### Cách tạo Basic credentials đúng chuẩn
 
-Theo **RFC 6749 `2.3.1**, client ID và client password cần được xử lý theo **`application/x-www-form-urlencoded`** trước khi đưa vào cấu trúc HTTP Basic. Sau đó AS giải mã và so khớp với thông tin client đăng ký.
+Theo **RFC 6749 mục 2.3.1**, client ID và client password cần được xử lý theo **`application/x-www-form-urlencoded`** trước khi đưa vào cấu trúc HTTP Basic. Sau đó AS giải mã và so khớp với thông tin client đăng ký.
 
 Cách mô tả khái niệm:
 
@@ -558,7 +558,7 @@ Không phải AS nào cũng hỗ trợ **song song hai secret**; phải tuân th
 | RS thấy token active nhưng thiếu scope | RS | `403`, `insufficient_scope` khi phù hợp | Quyền API không đủ |
 | RS không introspect được vì AS timeout | RS | `503` hoặc lỗi phụ thuộc phù hợp | Không có kết luận token mới |
 
-Theo **RFC 6749 `5.2**, khi client thử xác thực bằng **`Authorization` HTTP header** nhưng thất bại, AS phải trả **HTTP 401** cùng **`WWW-Authenticate`** phù hợp. Một số trường hợp `invalid_client` khác có thể có status khác theo quy tắc tiêu chuẩn và triển khai.
+Theo **RFC 6749 mục 5.2**, khi client thử xác thực bằng **`Authorization` HTTP header** nhưng thất bại, AS phải trả **HTTP 401** cùng **`WWW-Authenticate`** phù hợp. Một số trường hợp `invalid_client` khác có thể có status khác theo quy tắc tiêu chuẩn và triển khai.
 
 Ví dụ response minh họa:
 

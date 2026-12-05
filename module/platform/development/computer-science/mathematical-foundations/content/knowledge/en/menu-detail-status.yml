@@ -1,10 +1,10 @@
 menu:
 - slug: mathematical-foundations-overview
-  title: Bản đồ nền tảng toán
+  title: Mathematical Foundations Map
   childs:
   - slug: mathematical-foundations-overview-001
-    title: Toán học giải quyết những bài toán nào trong khoa học máy tính
-    status: ''
+    title: What problems does mathematics solve in computer science?
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -12,8 +12,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-foundations-overview-002
-    title: Toán rời rạc, toán liên tục và mối liên hệ giữa hai hướng
-    status: ''
+    title: Discrete vs. continuous mathematics and how they connect
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -21,8 +21,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-foundations-overview-003
-    title: Đối tượng, cấu trúc, quan hệ và phép biến đổi trong mô hình toán
-    status: ''
+    title: Objects, structures, relations, and transformations in mathematical models
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -30,8 +30,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-foundations-overview-004
-    title: Mệnh đề, định nghĩa, giả thiết, định lý và chứng minh
-    status: ''
+    title: Propositions, definitions, hypotheses, theorems, and proofs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -39,8 +39,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-foundations-overview-005
-    title: Vai trò của logic, tập hợp, đếm và đồ thị
-    status: ''
+    title: Role of logic, sets, counting, and graphs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -48,8 +48,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-foundations-overview-006
-    title: Vai trò của xác suất, đại số tuyến tính, giải tích và tối ưu hóa
-    status: ''
+    title: Role of probability, linear algebra, calculus, and optimization
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -57,8 +57,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-foundations-overview-007
-    title: Phân biệt mô hình toán học với cách biểu diễn trên máy tính
-    status: ''
+    title: Distinguishing mathematical models from computer representations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -66,8 +66,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-foundations-overview-008
-    title: Lộ trình từ đọc ký hiệu đến chứng minh và xây dựng mô hình
-    status: ''
+    title: Roadmap from reading notation to proving and modeling
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -75,11 +75,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: mathematical-language
-  title: Ngôn ngữ toán học
+  title: Mathematical Language and Notation
   childs:
   - slug: mathematical-language-001
-    title: Biến, hằng, tham số và miền giá trị
-    status: ''
+    title: Variables, constants, parameters, and domains
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -87,8 +87,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-language-002
-    title: Các tập số tự nhiên, số nguyên, hữu tỉ, thực và phức
-    status: ''
+    title: Natural, integer, rational, real, and complex number sets
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -96,8 +96,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-language-003
-    title: Ký hiệu thuộc, bao hàm, bằng nhau và tương đương
-    status: ''
+    title: Membership, subset, equality, and equivalence notation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -105,8 +105,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-language-004
-    title: Biểu thức, phương trình, bất phương trình và điều kiện xác định
-    status: ''
+    title: Expressions, equations, inequalities, and domain constraints
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -114,8 +114,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-language-005
-    title: Khoảng, đoạn, giá trị tuyệt đối và khoảng cách
-    status: ''
+    title: Open and closed intervals, absolute value, and distance
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -123,8 +123,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-language-006
-    title: Chỉ số, bộ có thứ tự và quy ước đánh số
-    status: ''
+    title: Indices, ordered tuples, and indexing conventions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -132,8 +132,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-language-007
-    title: Ký hiệu tổng, tích và các quy ước biên
-    status: ''
+    title: Summation, product notation, and boundary conventions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -141,8 +141,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-language-008
-    title: Điều kiện cần, điều kiện đủ và điều kiện cần–đủ
-    status: ''
+    title: Necessary, sufficient, and necessary-and-sufficient conditions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -150,8 +150,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-language-009
-    title: Đọc phát biểu có nhiều giả thiết và ràng buộc
-    status: ''
+    title: Reading statements with multiple hypotheses and constraints
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -159,8 +159,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-language-010
-    title: Đơn vị đo, thứ nguyên và kiểm tra tính nhất quán của đại lượng
-    status: ''
+    title: Units, dimensions, and dimensional consistency checks
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -168,11 +168,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: propositional-logic
-  title: Logic mệnh đề
+  title: Propositional Logic
   childs:
   - slug: propositional-logic-001
-    title: Mệnh đề, giá trị chân lý và phát biểu không phải mệnh đề
-    status: ''
+    title: Propositions, truth values, and non-propositional statements
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -180,8 +180,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: propositional-logic-002
-    title: Phủ định, hội, tuyển và tuyển loại trừ
-    status: ''
+    title: Negation, conjunction, disjunction, and exclusive or
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -189,8 +189,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: propositional-logic-003
-    title: Phép kéo theo và sự khác biệt với quan hệ nhân quả
-    status: ''
+    title: Logical implication vs. causal relationships
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -198,8 +198,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: propositional-logic-004
-    title: Phép tương đương và phát biểu hai chiều
-    status: ''
+    title: Biconditional equivalence and if-and-only-if statements
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -207,8 +207,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: propositional-logic-005
-    title: Bảng chân trị và cách đánh giá công thức
-    status: ''
+    title: Truth tables and formula evaluation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -216,8 +216,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: propositional-logic-006
-    title: Hằng đúng, hằng sai và tính thỏa được
-    status: ''
+    title: Tautologies, contradictions, and satisfiability
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -225,8 +225,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: propositional-logic-007
-    title: Các luật tương đương logic và luật De Morgan
-    status: ''
+    title: Logical equivalences and De Morgan's laws
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -234,8 +234,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: propositional-logic-008
-    title: Mệnh đề đảo, phản và phản đảo
-    status: ''
+    title: Converse, inverse, and contrapositive
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -243,8 +243,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: propositional-logic-009
-    title: Dạng chuẩn hội, dạng chuẩn tuyển và chuyển đổi công thức
-    status: ''
+    title: Conjunctive normal form, disjunctive normal form, and conversion
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -252,8 +252,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: propositional-logic-010
-    title: Quy tắc suy diễn và tính hợp lệ của lập luận
-    status: ''
+    title: Rules of inference and argument validity
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -261,8 +261,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: propositional-logic-011
-    title: Phản ví dụ bằng phép gán giá trị chân lý
-    status: ''
+    title: Counterexamples via truth-value assignments
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -270,8 +270,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: propositional-logic-012
-    title: Ứng dụng logic vào điều kiện và đặc tả chương trình
-    status: ''
+    title: Applying logic to program conditions and specifications
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -279,11 +279,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: predicate-logic
-  title: Logic vị từ
+  title: Predicate Logic
   childs:
   - slug: predicate-logic-001
-    title: Vị từ, đối số và miền diễn giải
-    status: ''
+    title: Predicates, arguments, and domains of discourse
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -291,8 +291,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: predicate-logic-002
-    title: Biến tự do, biến bị ràng buộc và phạm vi lượng từ
-    status: ''
+    title: Free variables, bound variables, and quantifier scope
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -300,8 +300,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: predicate-logic-003
-    title: Lượng từ với mọi và lượng từ tồn tại
-    status: ''
+    title: Universal and existential quantifiers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -309,8 +309,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: predicate-logic-004
-    title: Lượng từ lồng nhau và ảnh hưởng của thứ tự
-    status: ''
+    title: Nested quantifiers and the impact of ordering
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -318,8 +318,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: predicate-logic-005
-    title: Phủ định phát biểu có lượng từ
-    status: ''
+    title: Negating quantified statements
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -327,8 +327,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: predicate-logic-006
-    title: Diễn đạt tồn tại duy nhất và các ràng buộc số lượng
-    status: ''
+    title: Expressing unique existence and cardinality constraints
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -336,8 +336,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: predicate-logic-007
-    title: Chuyển câu tiếng Việt thành công thức logic
-    status: ''
+    title: Translating natural language statements into logical formulas
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -345,8 +345,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: predicate-logic-008
-    title: Quy tắc suy diễn với lượng từ và điều kiện sử dụng
-    status: ''
+    title: Quantifier inference rules and usage conditions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -354,8 +354,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: predicate-logic-009
-    title: Phân biệt chân lý trong một mô hình với tính đúng phổ quát
-    status: ''
+    title: Truth in a model vs. universal validity
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -363,8 +363,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: predicate-logic-010
-    title: Lập luận có miền rỗng và các trường hợp biên
-    status: ''
+    title: Reasoning over empty domains and edge cases
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -372,8 +372,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: predicate-logic-011
-    title: Ứng dụng vị từ vào hợp đồng, truy vấn và tính chất dữ liệu
-    status: ''
+    title: Applying predicates to contracts, queries, and data invariants
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -381,11 +381,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: proof-methods
-  title: Phương pháp chứng minh
+  title: Proof Techniques
   childs:
   - slug: proof-methods-001
-    title: Cấu trúc một chứng minh và nghĩa vụ cần hoàn thành
-    status: ''
+    title: Structure of a proof and proof obligations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -393,8 +393,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: proof-methods-002
-    title: Chứng minh trực tiếp từ định nghĩa và giả thiết
-    status: ''
+    title: Direct proofs from definitions and hypotheses
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -402,8 +402,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: proof-methods-003
-    title: Chứng minh bằng phản đảo
-    status: ''
+    title: Proof by contrapositive
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -411,8 +411,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: proof-methods-004
-    title: Chứng minh bằng phản chứng
-    status: ''
+    title: Proof by contradiction
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -420,8 +420,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: proof-methods-005
-    title: Chứng minh tương đương theo hai chiều
-    status: ''
+    title: Proving biconditional equivalence in both directions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -429,8 +429,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: proof-methods-006
-    title: Chứng minh bằng chia trường hợp
-    status: ''
+    title: Proof by cases
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -438,8 +438,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: proof-methods-007
-    title: Chứng minh tồn tại bằng xây dựng
-    status: ''
+    title: Constructive existence proofs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -447,8 +447,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: proof-methods-008
-    title: Chứng minh tồn tại không mang tính xây dựng
-    status: ''
+    title: Non-constructive existence proofs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -456,8 +456,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: proof-methods-009
-    title: Chứng minh tính duy nhất
-    status: ''
+    title: Uniqueness proofs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -465,8 +465,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: proof-methods-010
-    title: Bác bỏ phát biểu bằng phản ví dụ
-    status: ''
+    title: Disproving statements with counterexamples
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -474,8 +474,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: proof-methods-011
-    title: Tách bổ đề và tổ chức chuỗi lập luận
-    status: ''
+    title: Factoring out lemmas and structuring proof chains
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -483,8 +483,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: proof-methods-012
-    title: Phân biệt kiểm tra nhiều ví dụ với chứng minh tổng quát
-    status: ''
+    title: Testing examples vs. general mathematical proofs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -492,8 +492,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: proof-methods-013
-    title: Nhận diện lập luận vòng quanh, thiếu giả thiết và suy diễn sai
-    status: ''
+    title: Spotting circular reasoning, missing assumptions, and invalid steps
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -501,11 +501,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: induction-and-invariants
-  title: Quy nạp và bất biến
+  title: Induction and Invariants
   childs:
   - slug: induction-and-invariants-001
-    title: Nguyên lý quy nạp toán học và tập chỉ số áp dụng
-    status: ''
+    title: Principle of mathematical induction and index sets
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -513,8 +513,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: induction-and-invariants-002
-    title: Bước cơ sở, giả thiết quy nạp và bước chuyển
-    status: ''
+    title: Base case, inductive hypothesis, and inductive step
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -522,8 +522,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: induction-and-invariants-003
-    title: Quy nạp mạnh và quan hệ với quy nạp thông thường
-    status: ''
+    title: Strong induction and equivalence to weak induction
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -531,8 +531,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: induction-and-invariants-004
-    title: Nguyên lý thứ tự tốt của số tự nhiên
-    status: ''
+    title: Well-ordering principle for natural numbers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -540,8 +540,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: induction-and-invariants-005
-    title: Quy nạp theo cấu trúc đệ quy
-    status: ''
+    title: Structural induction on recursive definitions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -549,8 +549,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: induction-and-invariants-006
-    title: Quy nạp theo độ dài chuỗi và kích thước cây
-    status: ''
+    title: Induction on string length and tree size
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -558,8 +558,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: induction-and-invariants-007
-    title: Quy nạp nhiều biến và thứ tự từ điển
-    status: ''
+    title: Multivariable induction and lexicographic order
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -567,8 +567,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: induction-and-invariants-008
-    title: Bất biến và cách phát hiện đại lượng được bảo toàn
-    status: ''
+    title: Invariants and identifying preserved quantities
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -576,8 +576,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: induction-and-invariants-009
-    title: Bất biến vòng lặp và chứng minh tính đúng
-    status: ''
+    title: Loop invariants and correctness proofs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -585,8 +585,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: induction-and-invariants-010
-    title: Hàm biến thiên và lập luận về sự kết thúc
-    status: ''
+    title: Loop variants and termination arguments
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -594,8 +594,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: induction-and-invariants-011
-    title: Phân biệt đúng bộ phận với đúng toàn phần
-    status: ''
+    title: Partial correctness vs. total correctness
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -603,8 +603,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: induction-and-invariants-012
-    title: Lỗi thường gặp khi chọn giả thiết hoặc bước cơ sở
-    status: ''
+    title: Common mistakes in base cases and inductive hypotheses
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -612,11 +612,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: sets
-  title: Tập hợp
+  title: Set Theory
   childs:
   - slug: sets-001
-    title: Tập hợp, phần tử và các cách mô tả tập
-    status: ''
+    title: Sets, elements, and set specification notations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -624,8 +624,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sets-002
-    title: Tập rỗng, tập vũ trụ, tập con và tập con thực sự
-    status: ''
+    title: Empty set, universal set, subsets, and proper subsets
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -633,8 +633,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sets-003
-    title: Hợp, giao, hiệu và phần bù
-    status: ''
+    title: Union, intersection, set difference, and complement
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -642,8 +642,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sets-004
-    title: Hiệu đối xứng và các phép biến đổi tập hợp
-    status: ''
+    title: Symmetric difference and set operations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -651,8 +651,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sets-005
-    title: Các đẳng thức tập hợp và đối ngẫu với logic
-    status: ''
+    title: Set identities and duality with propositional logic
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -660,8 +660,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sets-006
-    title: Chứng minh hai tập bằng nhau bằng hai quan hệ bao hàm
-    status: ''
+    title: Proving set equality via mutual inclusion
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -669,8 +669,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sets-007
-    title: Tích Descartes và bộ có thứ tự
-    status: ''
+    title: Cartesian products and ordered tuples
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -678,8 +678,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sets-008
-    title: Tập lũy thừa và quan hệ với tập các tập con
-    status: ''
+    title: Power sets and the collection of all subsets
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -687,8 +687,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sets-009
-    title: Họ tập hợp, hợp chỉ số và giao chỉ số
-    status: ''
+    title: Indexed families of sets, unions, and intersections
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -696,8 +696,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sets-010
-    title: Phân hoạch và các lớp không giao nhau
-    status: ''
+    title: Partitions and pairwise disjoint blocks
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -705,8 +705,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sets-011
-    title: Biểu đồ Venn và giới hạn của minh họa trực quan
-    status: ''
+    title: Venn diagrams and limits of visual intuition
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -714,8 +714,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sets-012
-    title: Mô hình hóa dữ liệu và không gian trạng thái bằng tập hợp
-    status: ''
+    title: Modeling data domains and state spaces with sets
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -723,11 +723,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: relations
-  title: Quan hệ
+  title: Relations
   childs:
   - slug: relations-001
-    title: Quan hệ hai ngôi và biểu diễn bằng tập cặp
-    status: ''
+    title: Binary relations as sets of ordered pairs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -735,8 +735,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: relations-002
-    title: Quan hệ nhiều ngôi và mô hình dữ liệu
-    status: ''
+    title: N-ary relations and relational data models
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -744,8 +744,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: relations-003
-    title: Biểu diễn quan hệ bằng bảng, ma trận và đồ thị
-    status: ''
+    title: Representing relations with tables, matrices, and directed graphs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -753,8 +753,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: relations-004
-    title: Quan hệ ngược và phép hợp thành quan hệ
-    status: ''
+    title: Inverse relations and relation composition
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -762,8 +762,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: relations-005
-    title: Tính phản xạ, phi phản xạ, đối xứng và phản đối xứng
-    status: ''
+    title: Reflexivity, irreflexivity, symmetry, and antisymmetry
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -771,8 +771,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: relations-006
-    title: Tính bắc cầu và cách kiểm tra
-    status: ''
+    title: Transitivity and how to verify it
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -780,8 +780,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: relations-007
-    title: Quan hệ tương đương và các lớp tương đương
-    status: ''
+    title: Equivalence relations and equivalence classes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -789,8 +789,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: relations-008
-    title: Tập thương và phân hoạch sinh bởi quan hệ tương đương
-    status: ''
+    title: Quotient sets and partitions induced by equivalence relations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -798,8 +798,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: relations-009
-    title: Bao đóng phản xạ, đối xứng và bắc cầu
-    status: ''
+    title: Reflexive, symmetric, and transitive closures
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -807,8 +807,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: relations-010
-    title: Quan hệ đạt tới trong mô hình chuyển trạng thái
-    status: ''
+    title: Reachability relations in state-transition systems
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -816,8 +816,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: relations-011
-    title: Quan hệ tương thích với phép toán
-    status: ''
+    title: Congruence relations compatible with operations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -825,8 +825,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: relations-012
-    title: Mô hình hóa sự phụ thuộc, kết nối và quyền truy cập
-    status: ''
+    title: Modeling dependencies, connectivity, and access control
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -834,11 +834,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: functions
-  title: Hàm số
+  title: Functions
   childs:
   - slug: functions-001
-    title: Hàm số, miền xác định, đối miền và tập ảnh
-    status: ''
+    title: Functions, domain, codomain, and image
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -846,8 +846,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: functions-002
-    title: Hàm toàn phần và hàm bộ phận
-    status: ''
+    title: Total functions and partial functions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -855,8 +855,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: functions-003
-    title: Hàm một biến, nhiều biến và hàm nhận giá trị có cấu trúc
-    status: ''
+    title: Unary, multivariable, and structured-output functions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -864,8 +864,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: functions-004
-    title: Đơn ánh, toàn ánh và song ánh
-    status: ''
+    title: Injections, surjections, and bijections
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -873,8 +873,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: functions-005
-    title: Hợp thành hàm và điều kiện xác định
-    status: ''
+    title: Function composition and well-definedness
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -882,8 +882,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: functions-006
-    title: Hàm đồng nhất và hàm ngược
-    status: ''
+    title: Identity functions and inverse functions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -891,8 +891,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: functions-007
-    title: Ảnh và nghịch ảnh của tập con
-    status: ''
+    title: Images and preimages of subsets
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -900,8 +900,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: functions-008
-    title: Hạn chế miền, mở rộng hàm và đổi miền giá trị
-    status: ''
+    title: Domain restriction, function extension, and codomain changes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -909,8 +909,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: functions-009
-    title: Hàm đơn điệu và quan hệ với thứ tự
-    status: ''
+    title: Monotonic functions and order preservation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -918,8 +918,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: functions-010
-    title: Hàm sàn, hàm trần và phần nguyên trong bài toán rời rạc
-    status: ''
+    title: Floor, ceiling, and integer division in discrete problems
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -927,8 +927,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: functions-011
-    title: Đặc tả phép biến đổi dữ liệu bằng hàm
-    status: ''
+    title: Specifying data transformations mathematically as functions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -936,8 +936,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: functions-012
-    title: Phân biệt một hàm toán học với chương trình tính hàm đó
-    status: ''
+    title: Distinguishing a mathematical function from an algorithm computing it
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -945,11 +945,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: cardinality-and-infinity
-  title: Lực lượng và vô hạn
+  title: Cardinality and Infinity
   childs:
   - slug: cardinality-and-infinity-001
-    title: Lực lượng của tập hữu hạn và phép đếm phần tử
-    status: ''
+    title: Cardinality of finite sets and element counting
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -957,8 +957,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: cardinality-and-infinity-002
-    title: So sánh lực lượng bằng đơn ánh và song ánh
-    status: ''
+    title: Comparing cardinalities via injections and bijections
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -966,8 +966,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: cardinality-and-infinity-003
-    title: Tập vô hạn đếm được và cách xây dựng phép liệt kê
-    status: ''
+    title: Countably infinite sets and constructing enumerations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -975,8 +975,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: cardinality-and-infinity-004
-    title: Tính đếm được của số nguyên và số hữu tỉ
-    status: ''
+    title: Countability of integers and rational numbers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -984,8 +984,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: cardinality-and-infinity-005
-    title: Hợp đếm được, tích hữu hạn và điều kiện bảo toàn tính đếm được
-    status: ''
+    title: Countable unions, finite products, and countability preservation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -993,8 +993,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: cardinality-and-infinity-006
-    title: Tập không đếm được và lập luận đường chéo
-    status: ''
+    title: Uncountable sets and Cantor's diagonal argument
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1002,8 +1002,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: cardinality-and-infinity-007
-    title: Lực lượng của tập lũy thừa và định lý Cantor
-    status: ''
+    title: Cardinality of power sets and Cantor's theorem
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1011,8 +1011,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: cardinality-and-infinity-008
-    title: Nguyên lý chuồng bồ câu nhìn từ quan hệ giữa hai lực lượng
-    status: ''
+    title: Pigeonhole principle viewed through set cardinalities
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1020,8 +1020,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: cardinality-and-infinity-009
-    title: Tính vô hạn và sự khác biệt giữa vô hạn với hữu hạn rất lớn
-    status: ''
+    title: Infinity vs. arbitrarily large finite sets
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1029,8 +1029,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: cardinality-and-infinity-010
-    title: Giới hạn của việc mã hóa đối tượng bằng chuỗi hữu hạn
-    status: ''
+    title: Limits of encoding objects as finite strings
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1038,11 +1038,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: orders-and-lattices
-  title: Thứ tự và dàn
+  title: Orders and Lattices
   childs:
   - slug: orders-and-lattices-001
-    title: Quan hệ thứ tự bộ phận và thứ tự toàn phần
-    status: ''
+    title: Partial orders and total orders
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1050,8 +1050,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: orders-and-lattices-002
-    title: Thứ tự chặt và thứ tự không chặt
-    status: ''
+    title: Strict orders and non-strict orders
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1059,8 +1059,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: orders-and-lattices-003
-    title: Tập có thứ tự và sơ đồ Hasse
-    status: ''
+    title: Partially ordered sets (posets) and Hasse diagrams
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1068,8 +1068,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: orders-and-lattices-004
-    title: Chuỗi, phản chuỗi và các phần tử không so sánh được
-    status: ''
+    title: Chains, antichains, and incomparable elements
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1077,8 +1077,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: orders-and-lattices-005
-    title: Phần tử tối tiểu, tối đại, nhỏ nhất và lớn nhất
-    status: ''
+    title: Minimal, maximal, least, and greatest elements
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1086,8 +1086,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: orders-and-lattices-006
-    title: Cận trên, cận dưới, cận trên đúng và cận dưới đúng
-    status: ''
+    title: Upper bounds, lower bounds, supremum, and infimum
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1095,8 +1095,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: orders-and-lattices-007
-    title: Dàn, phép hợp và phép giao theo thứ tự
-    status: ''
+    title: Lattices, joins, and meets
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1104,8 +1104,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: orders-and-lattices-008
-    title: Dàn đầy đủ và các ví dụ bằng tập hợp
-    status: ''
+    title: Complete lattices and set-theoretic examples
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1113,8 +1113,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: orders-and-lattices-009
-    title: Hàm đơn điệu giữa các tập có thứ tự
-    status: ''
+    title: Monotone maps between ordered sets
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1122,8 +1122,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: orders-and-lattices-010
-    title: Điểm bất động và mô hình lặp để đạt trạng thái ổn định
-    status: ''
+    title: Fixed points and iterative convergence to steady states
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1131,8 +1131,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: orders-and-lattices-011
-    title: Thứ tự phụ thuộc và ý nghĩa của một thứ tự tuyến tính mở rộng
-    status: ''
+    title: Dependency orders and linear extensions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1140,11 +1140,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: number-theory-and-congruences
-  title: Số học và đồng dư
+  title: Number Theory and Modular Arithmetic
   childs:
   - slug: number-theory-and-congruences-001
-    title: Phép chia hết, ước số và bội số
-    status: ''
+    title: Divisibility, divisors, and multiples
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1152,8 +1152,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: number-theory-and-congruences-002
-    title: Phép chia có dư và quy ước với số âm
-    status: ''
+    title: Division algorithm and negative-number conventions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1161,8 +1161,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: number-theory-and-congruences-003
-    title: Số nguyên tố, hợp số và phân tích thừa số
-    status: ''
+    title: Primes, composites, and prime factorization
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1170,8 +1170,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: number-theory-and-congruences-004
-    title: Ước chung lớn nhất và bội chung nhỏ nhất
-    status: ''
+    title: Greatest common divisor and least common multiple
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1179,8 +1179,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: number-theory-and-congruences-005
-    title: Đẳng thức Bézout và tính chất của các tổ hợp tuyến tính nguyên
-    status: ''
+    title: Bezout's identity and integer linear combinations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1188,8 +1188,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: number-theory-and-congruences-006
-    title: Nguyên tố cùng nhau và các hệ quả về chia hết
-    status: ''
+    title: Coprime integers and divisibility consequences
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1197,8 +1197,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: number-theory-and-congruences-007
-    title: Phương trình Diophantine tuyến tính
-    status: ''
+    title: Linear Diophantine equations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1206,8 +1206,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: number-theory-and-congruences-008
-    title: Quan hệ đồng dư và các lớp số dư
-    status: ''
+    title: Congruence relations and residue classes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1215,8 +1215,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: number-theory-and-congruences-009
-    title: Phép cộng, trừ, nhân và lũy thừa theo modulo
-    status: ''
+    title: Modular addition, subtraction, multiplication, and exponentiation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1224,8 +1224,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: number-theory-and-congruences-010
-    title: Nghịch đảo modulo và điều kiện tồn tại
-    status: ''
+    title: Modular inverses and existence conditions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1233,8 +1233,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: number-theory-and-congruences-011
-    title: Hệ đồng dư và định lý phần dư Trung Hoa
-    status: ''
+    title: Systems of congruences and the Chinese Remainder Theorem
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1242,8 +1242,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: number-theory-and-congruences-012
-    title: Định lý Fermat nhỏ, định lý Euler và giả thiết áp dụng
-    status: ''
+    title: Fermat's little theorem, Euler's theorem, and hypotheses
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1251,8 +1251,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: number-theory-and-congruences-013
-    title: Biểu diễn số theo cơ số và chuyển đổi cơ số
-    status: ''
+    title: Positional base representations and base conversion
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1260,8 +1260,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: number-theory-and-congruences-014
-    title: Ứng dụng đồng dư vào chu kỳ, kiểm tra và phân bố giá trị
-    status: ''
+    title: Applying modular arithmetic to cycles, checksums, and hashing
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1269,11 +1269,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: algebraic-structures
-  title: Cấu trúc đại số
+  title: Algebraic Structures
   childs:
   - slug: algebraic-structures-001
-    title: Phép toán hai ngôi, tính đóng và các tính chất cơ bản
-    status: ''
+    title: Binary operations, closure, and fundamental properties
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1281,8 +1281,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: algebraic-structures-002
-    title: Nửa nhóm, monoid và phần tử đơn vị
-    status: ''
+    title: Semigroups, monoids, and identity elements
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1290,8 +1290,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: algebraic-structures-003
-    title: Nhóm, nghịch đảo và các ví dụ
-    status: ''
+    title: Groups, inverses, and standard examples
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1299,8 +1299,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: algebraic-structures-004
-    title: Nhóm giao hoán và vai trò của phép cộng
-    status: ''
+    title: Abelian groups and additive notation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1308,8 +1308,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: algebraic-structures-005
-    title: Nhóm con, nhóm sinh bởi một phần tử và cấp của phần tử
-    status: ''
+    title: Subgroups, cyclic subgroups, and element order
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1317,8 +1317,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: algebraic-structures-006
-    title: Vành, miền nguyên và trường
-    status: ''
+    title: Rings, integral domains, and fields
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1326,8 +1326,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: algebraic-structures-007
-    title: Trường hữu hạn và số học trên trường
-    status: ''
+    title: Finite fields and field arithmetic
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1335,8 +1335,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: algebraic-structures-008
-    title: Đa thức, phép chia đa thức và nghiệm
-    status: ''
+    title: Polynomials, polynomial division, and roots
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1344,8 +1344,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: algebraic-structures-009
-    title: Đồng cấu, đẳng cấu và bảo toàn cấu trúc
-    status: ''
+    title: Homomorphisms, isomorphisms, and structure preservation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1353,8 +1353,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: algebraic-structures-010
-    title: Cấu trúc tích và cách kết hợp các mô hình đại số
-    status: ''
+    title: Product structures and combining algebraic systems
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1362,8 +1362,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: algebraic-structures-011
-    title: Tính kết hợp, phần tử đơn vị và khả năng gom nhóm phép tính
-    status: ''
+    title: Associativity, identity elements, and operation folding
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1371,8 +1371,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: algebraic-structures-012
-    title: Ứng dụng cấu trúc đại số trong mã hóa và tính toán
-    status: ''
+    title: Applications of algebraic structures in coding and computation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1380,11 +1380,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: boolean-algebra
-  title: Đại số Boolean
+  title: Boolean Algebra
   childs:
   - slug: boolean-algebra-001
-    title: Tập giá trị Boolean và các tiên đề đại số
-    status: ''
+    title: Boolean values and algebraic axioms
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1392,8 +1392,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: boolean-algebra-002
-    title: Phép hội, tuyển, phủ định và nguyên lý đối ngẫu
-    status: ''
+    title: AND, OR, NOT, and the duality principle
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1401,8 +1401,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: boolean-algebra-003
-    title: Đẳng thức Boolean và biến đổi biểu thức
-    status: ''
+    title: Boolean identities and expression simplification
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1410,8 +1410,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: boolean-algebra-004
-    title: Hàm Boolean và bảng giá trị
-    status: ''
+    title: Boolean functions and truth tables
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1419,8 +1419,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: boolean-algebra-005
-    title: Minh hạng, đại hạng và các dạng biểu diễn chuẩn
-    status: ''
+    title: Minterms, maxterms, and canonical normal forms
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1428,8 +1428,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: boolean-algebra-006
-    title: Tính đầy đủ hàm của tập phép toán
-    status: ''
+    title: Functional completeness of operator sets
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1437,8 +1437,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: boolean-algebra-007
-    title: Liên hệ giữa biểu thức Boolean với cổng logic
-    status: ''
+    title: Correspondence between Boolean expressions and logic gates
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1446,8 +1446,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: boolean-algebra-008
-    title: Bản đồ Karnaugh và ý tưởng tối giản hàm
-    status: ''
+    title: Karnaugh maps and Boolean minimization
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1455,8 +1455,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: boolean-algebra-009
-    title: Tập hợp, logic mệnh đề và đại số Boolean nhìn chung một cấu trúc
-    status: ''
+    title: Unifying sets, propositional logic, and Boolean algebra
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1464,8 +1464,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: boolean-algebra-010
-    title: Ứng dụng vào điều kiện, mặt nạ bit và mạch số
-    status: ''
+    title: Applications to conditionals, bitmasks, and digital circuits
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1473,11 +1473,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: sequences-and-sums
-  title: Dãy và tổng
+  title: Sequences and Summations
   childs:
   - slug: sequences-and-sums-001
-    title: Dãy hữu hạn, dãy vô hạn và chỉ số
-    status: ''
+    title: Finite sequences, infinite sequences, and indexing
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1485,8 +1485,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sequences-and-sums-002
-    title: Cách mô tả dãy bằng công thức và quy tắc truy hồi
-    status: ''
+    title: Closed-form formulas and recurrence rules for sequences
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1494,8 +1494,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sequences-and-sums-003
-    title: Cấp số cộng và tổng cấp số cộng
-    status: ''
+    title: Arithmetic progressions and arithmetic series sums
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1503,8 +1503,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sequences-and-sums-004
-    title: Cấp số nhân và tổng cấp số nhân hữu hạn
-    status: ''
+    title: Geometric progressions and finite geometric sums
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1512,8 +1512,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sequences-and-sums-005
-    title: Tổng lũy thừa của số nguyên và các mẫu thường gặp
-    status: ''
+    title: Sums of integer powers and common summation identities
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1521,8 +1521,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sequences-and-sums-006
-    title: Tổng điều hòa và cách xây dựng cận
-    status: ''
+    title: Harmonic sums and bounding techniques
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1530,8 +1530,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sequences-and-sums-007
-    title: Tổng rút gọn (telescoping) và khử các số hạng
-    status: ''
+    title: Telescoping sums and term cancellation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1539,8 +1539,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sequences-and-sums-008
-    title: Đổi chỉ số và biến đổi miền lấy tổng
-    status: ''
+    title: Index shifting and summation range transformations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1548,8 +1548,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sequences-and-sums-009
-    title: Tổng kép và đổi thứ tự lấy tổng hữu hạn
-    status: ''
+    title: Double sums and swapping summation order
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1557,8 +1557,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sequences-and-sums-010
-    title: Tích hữu hạn, giai thừa và hệ số tổ hợp
-    status: ''
+    title: Finite products, factorials, and binomial coefficients
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1566,8 +1566,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sequences-and-sums-011
-    title: Bất đẳng thức cơ bản và đánh giá cận của tổng
-    status: ''
+    title: Basic inequalities and bounding summations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1575,8 +1575,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sequences-and-sums-012
-    title: Kiểm tra công thức bằng trường hợp biên và quy nạp
-    status: ''
+    title: Verifying formulas via edge cases and induction
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1584,11 +1584,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: function-growth
-  title: Tăng trưởng hàm
+  title: Growth of Functions
   childs:
   - slug: function-growth-001
-    title: Lũy thừa, hàm mũ và logarit
-    status: ''
+    title: Exponents, exponential functions, and logarithms
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1596,8 +1596,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: function-growth-002
-    title: Các quy tắc logarit và phép đổi cơ số
-    status: ''
+    title: Logarithm laws and change of base
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1605,8 +1605,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: function-growth-003
-    title: So sánh tăng trưởng hằng, logarit, đa thức và hàm mũ
-    status: ''
+    title: Comparing constant, logarithmic, polynomial, and exponential growth
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1614,8 +1614,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: function-growth-004
-    title: Cận trên tiệm cận với ký hiệu O
-    status: ''
+    title: Asymptotic upper bounds with Big-O notation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1623,8 +1623,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: function-growth-005
-    title: Cận dưới tiệm cận với ký hiệu Ω
-    status: ''
+    title: Asymptotic lower bounds with Big-Omega notation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1632,8 +1632,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: function-growth-006
-    title: Cận chặt tiệm cận với ký hiệu Θ
-    status: ''
+    title: Asymptotic tight bounds with Big-Theta notation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1641,8 +1641,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: function-growth-007
-    title: Tăng trưởng nghiêm ngặt với ký hiệu o và ω
-    status: ''
+    title: Strict asymptotic growth with little-o and little-omega
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1650,8 +1650,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: function-growth-008
-    title: Quy tắc biến đổi các cận và ý nghĩa của hằng số
-    status: ''
+    title: Asymptotic manipulation rules and hidden constants
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1659,8 +1659,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: function-growth-009
-    title: Xấp xỉ giai thừa bằng công thức Stirling
-    status: ''
+    title: Approximating factorials with Stirling's formula
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1668,8 +1668,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: function-growth-010
-    title: Phân biệt giá trị chính xác, xấp xỉ và cận tiệm cận
-    status: ''
+    title: Exact values vs. approximations vs. asymptotic bounds
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1677,8 +1677,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: function-growth-011
-    title: Chứng minh cận từ định nghĩa thay vì chỉ so vài giá trị
-    status: ''
+    title: Proving bounds from definitions rather than sample points
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1686,11 +1686,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: recursion-and-recurrences
-  title: Đệ quy và truy hồi
+  title: Recursion and Recurrence Relations
   childs:
   - slug: recursion-and-recurrences-001
-    title: Định nghĩa đệ quy và điều kiện làm cho định nghĩa hợp lệ
-    status: ''
+    title: Recursive definitions and well-foundedness conditions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1698,8 +1698,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: recursion-and-recurrences-002
-    title: Quan hệ truy hồi, điều kiện đầu và nghiệm
-    status: ''
+    title: Recurrence relations, initial conditions, and solutions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1707,8 +1707,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: recursion-and-recurrences-003
-    title: Giải truy hồi bằng khai triển lặp
-    status: ''
+    title: Solving recurrences by iterative substitution
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1716,8 +1716,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: recursion-and-recurrences-004
-    title: Dự đoán nghiệm và kiểm chứng bằng quy nạp
-    status: ''
+    title: Guess-and-verify solutions using induction
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1725,8 +1725,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: recursion-and-recurrences-005
-    title: Truy hồi tuyến tính thuần nhất với hệ số hằng
-    status: ''
+    title: Homogeneous linear recurrences with constant coefficients
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1734,8 +1734,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: recursion-and-recurrences-006
-    title: Phương trình đặc trưng và nghiệm phân biệt
-    status: ''
+    title: Characteristic equations and distinct roots
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1743,8 +1743,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: recursion-and-recurrences-007
-    title: Nghiệm đặc trưng lặp và dạng nghiệm tương ứng
-    status: ''
+    title: Repeated characteristic roots and solution forms
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1752,8 +1752,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: recursion-and-recurrences-008
-    title: Truy hồi tuyến tính không thuần nhất
-    status: ''
+    title: Non-homogeneous linear recurrences
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1761,8 +1761,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: recursion-and-recurrences-009
-    title: Hệ truy hồi và cách biểu diễn bằng ma trận
-    status: ''
+    title: Systems of recurrences and matrix representations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1770,8 +1770,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: recursion-and-recurrences-010
-    title: Truy hồi chia để trị và ý nghĩa của các số hạng
-    status: ''
+    title: Divide-and-conquer recurrences and term interpretation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1779,8 +1779,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: recursion-and-recurrences-011
-    title: Cận trên, cận dưới và so sánh nghiệm truy hồi
-    status: ''
+    title: Upper bounds, lower bounds, and comparing recurrence solutions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1788,8 +1788,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: recursion-and-recurrences-012
-    title: Mô hình hóa quá trình rời rạc bằng phương trình sai phân
-    status: ''
+    title: Modeling discrete processes with difference equations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1797,11 +1797,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: counting-principles
-  title: Nguyên lý đếm
+  title: Counting Principles
   childs:
   - slug: counting-principles-001
-    title: Xác định đối tượng cần đếm và điều kiện hợp lệ
-    status: ''
+    title: Defining the counted objects and validity constraints
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1809,8 +1809,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: counting-principles-002
-    title: Quy tắc cộng và các trường hợp rời nhau
-    status: ''
+    title: Sum rule and disjoint cases
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1818,8 +1818,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: counting-principles-003
-    title: Quy tắc nhân và quá trình lựa chọn theo bước
-    status: ''
+    title: Product rule and sequential choices
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1827,8 +1827,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: counting-principles-004
-    title: Đếm phần bù và tránh đếm trực tiếp phức tạp
-    status: ''
+    title: Complementary counting to avoid complex direct counts
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1836,8 +1836,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: counting-principles-005
-    title: Hoán vị, chỉnh hợp và tổ hợp
-    status: ''
+    title: Permutations, k-permutations, and combinations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1845,8 +1845,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: counting-principles-006
-    title: Lựa chọn có lặp và không lặp
-    status: ''
+    title: Selections with and without repetition
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1854,8 +1854,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: counting-principles-007
-    title: Phân biệt thứ tự có ý nghĩa với thứ tự không có ý nghĩa
-    status: ''
+    title: Ordered vs. unordered counting
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1863,8 +1863,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: counting-principles-008
-    title: Hoán vị của các phần tử không hoàn toàn phân biệt
-    status: ''
+    title: Permutations of multisets
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1872,8 +1872,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: counting-principles-009
-    title: Phân phối đồ vật phân biệt vào hộp phân biệt
-    status: ''
+    title: Distributing distinguishable objects into distinguishable bins
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1881,8 +1881,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: counting-principles-010
-    title: Phương pháp sao và vạch cho các nghiệm nguyên không âm
-    status: ''
+    title: Stars and bars for non-negative integer solutions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1890,8 +1890,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: counting-principles-011
-    title: Nguyên lý chuồng bồ câu và dạng tổng quát
-    status: ''
+    title: Pigeonhole principle and its generalized form
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1899,8 +1899,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: counting-principles-012
-    title: Đếm hai cách và chứng minh bằng song ánh
-    status: ''
+    title: Double counting and bijective proofs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1908,8 +1908,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: counting-principles-013
-    title: Phân biệt đếm thiếu, đếm trùng và chia theo đối xứng không hợp lệ
-    status: ''
+    title: Diagnosing undercounting, overcounting, and invalid symmetry division
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1917,11 +1917,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: advanced-combinatorics
-  title: Tổ hợp nâng cao
+  title: Advanced Combinatorics
   childs:
   - slug: advanced-combinatorics-001
-    title: Nguyên lý bù trừ cho nhiều tập hợp
-    status: ''
+    title: Inclusion-exclusion principle for multiple sets
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1929,8 +1929,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: advanced-combinatorics-002
-    title: Nhị thức Newton và hệ số nhị thức
-    status: ''
+    title: Binomial theorem and binomial coefficients
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1938,8 +1938,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: advanced-combinatorics-003
-    title: Tam giác Pascal và các đồng nhất thức tổ hợp
-    status: ''
+    title: Pascal's triangle and combinatorial identities
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1947,8 +1947,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: advanced-combinatorics-004
-    title: Định lý đa thức (multinomial) và hệ số đa thức
-    status: ''
+    title: Multinomial theorem and multinomial coefficients
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1956,8 +1956,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: advanced-combinatorics-005
-    title: Phân hoạch số nguyên và phân hoạch tập hợp
-    status: ''
+    title: Integer partitions and set partitions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1965,8 +1965,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: advanced-combinatorics-006
-    title: Số Stirling và các cách chia tập thành nhóm
-    status: ''
+    title: Stirling numbers and grouping elements
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1974,8 +1974,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: advanced-combinatorics-007
-    title: Số Bell và số phân hoạch của một tập
-    status: ''
+    title: Bell numbers and total set partitions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1983,8 +1983,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: advanced-combinatorics-008
-    title: Số Catalan và các cấu trúc được đếm
-    status: ''
+    title: Catalan numbers and Catalan structures
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1992,8 +1992,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: advanced-combinatorics-009
-    title: Phép đếm theo quỹ đạo và vai trò của đối xứng
-    status: ''
+    title: Orbit counting and the role of symmetry
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2001,8 +2001,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: advanced-combinatorics-010
-    title: Bổ đề Burnside trong đếm các cấu hình tương đương
-    status: ''
+    title: Burnside's lemma for counting equivalence classes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2010,8 +2010,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: advanced-combinatorics-011
-    title: Xây dựng truy hồi từ cấu trúc của đối tượng tổ hợp
-    status: ''
+    title: Deriving recurrences from combinatorial structure
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2019,11 +2019,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: generating-functions
-  title: Hàm sinh
+  title: Generating Functions
   childs:
   - slug: generating-functions-001
-    title: Chuỗi lũy thừa hình thức và cách đọc hệ số
-    status: ''
+    title: Formal power series and coefficient extraction
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2031,8 +2031,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generating-functions-002
-    title: Hàm sinh thông thường của một dãy
-    status: ''
+    title: Ordinary generating functions of sequences
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2040,8 +2040,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generating-functions-003
-    title: Dịch chỉ số và nhân với một lũy thừa
-    status: ''
+    title: Index shifting and multiplying by powers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2049,8 +2049,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generating-functions-004
-    title: Cộng và nhân hàm sinh để kết hợp phép đếm
-    status: ''
+    title: Adding and multiplying generating functions to combine counts
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2058,8 +2058,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generating-functions-005
-    title: Tích chập và hệ số của tích
-    status: ''
+    title: Convolution and coefficients of products
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2067,8 +2067,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generating-functions-006
-    title: Trích hệ số từ các khai triển quen thuộc
-    status: ''
+    title: Extracting coefficients from standard expansions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2076,8 +2076,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generating-functions-007
-    title: Giải quan hệ truy hồi bằng hàm sinh
-    status: ''
+    title: Solving recurrence relations with generating functions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2085,8 +2085,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generating-functions-008
-    title: Mô hình hóa lựa chọn lặp bằng tích các hàm sinh
-    status: ''
+    title: Modeling selections with repetition via product generating functions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2094,8 +2094,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generating-functions-009
-    title: Hàm sinh mũ cho các đối tượng có nhãn
-    status: ''
+    title: Exponential generating functions for labeled objects
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2103,8 +2103,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generating-functions-010
-    title: Phân biệt thao tác hình thức với yêu cầu hội tụ giải tích
-    status: ''
+    title: Formal manipulation vs. analytic convergence
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2112,11 +2112,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: graph-theory
-  title: Lý thuyết đồ thị
+  title: Graph Theory
   childs:
   - slug: graph-theory-001
-    title: Đỉnh, cạnh và mô hình quan hệ bằng đồ thị
-    status: ''
+    title: Vertices, edges, and modeling relationships as graphs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2124,8 +2124,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graph-theory-002
-    title: Đồ thị vô hướng, có hướng và có trọng số
-    status: ''
+    title: Undirected, directed, and weighted graphs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2133,8 +2133,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graph-theory-003
-    title: Đồ thị đơn, đa đồ thị và khuyên
-    status: ''
+    title: Simple graphs, multigraphs, and self-loops
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2142,8 +2142,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graph-theory-004
-    title: Bậc đỉnh, bậc vào, bậc ra và bổ đề bắt tay
-    status: ''
+    title: Vertex degree, in-degree, out-degree, and the handshaking lemma
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2151,8 +2151,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graph-theory-005
-    title: Đồ thị con, đồ thị cảm sinh và đồ thị bù
-    status: ''
+    title: Subgraphs, induced subgraphs, and complement graphs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2160,8 +2160,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graph-theory-006
-    title: Đẳng cấu đồ thị và các tính chất được bảo toàn
-    status: ''
+    title: Graph isomorphism and preserved invariants
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2169,8 +2169,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graph-theory-007
-    title: Đường đi, hành trình, vết đi và chu trình
-    status: ''
+    title: Walks, trails, paths, and cycles
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2178,8 +2178,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graph-theory-008
-    title: Tính liên thông và các thành phần liên thông
-    status: ''
+    title: Connectivity and connected components
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2187,8 +2187,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graph-theory-009
-    title: Đồ thị hai phía và các cách nhận biết về mặt toán học
-    status: ''
+    title: Bipartite graphs and mathematical characterizations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2196,8 +2196,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graph-theory-010
-    title: Đồ thị đầy đủ, đồ thị chính quy và các họ đồ thị cơ bản
-    status: ''
+    title: Complete graphs, regular graphs, and standard graph families
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2205,8 +2205,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graph-theory-011
-    title: Ma trận kề, ma trận liên thuộc và diễn giải quan hệ
-    status: ''
+    title: Adjacency matrices, incidence matrices, and relational interpretation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2214,8 +2214,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graph-theory-012
-    title: Đồ thị phẳng và công thức Euler
-    status: ''
+    title: Planar graphs and Euler's formula
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2223,8 +2223,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graph-theory-013
-    title: Tô màu đỉnh, tô màu cạnh và các bài toán xung đột
-    status: ''
+    title: Vertex coloring, edge coloring, and conflict modeling
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2232,8 +2232,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graph-theory-014
-    title: Mô hình hóa các bài toán thực tế bằng loại đồ thị phù hợp
-    status: ''
+    title: Modeling real-world problems with the right graph abstraction
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2241,11 +2241,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: trees
-  title: Cây
+  title: Trees
   childs:
   - slug: trees-001
-    title: Cây, rừng và các đặc trưng tương đương
-    status: ''
+    title: Trees, forests, and equivalent characterizations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2253,8 +2253,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: trees-002
-    title: Quan hệ giữa số đỉnh, số cạnh và tính liên thông
-    status: ''
+    title: Relationship between vertices, edges, and connectivity
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2262,8 +2262,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: trees-003
-    title: Tính duy nhất của đường đi trong cây
-    status: ''
+    title: Uniqueness of paths in a tree
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2271,8 +2271,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: trees-004
-    title: Cây có gốc, quan hệ tổ tiên và quan hệ hậu duệ
-    status: ''
+    title: Rooted trees, ancestor relations, and descendant relations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2280,8 +2280,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: trees-005
-    title: Độ sâu, chiều cao, lá và nút trong
-    status: ''
+    title: Depth, height, leaves, and internal nodes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2289,8 +2289,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: trees-006
-    title: Cây có thứ tự và cây không có thứ tự
-    status: ''
+    title: Ordered trees vs. unordered trees
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2298,8 +2298,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: trees-007
-    title: Cây nhị phân, cây m nhánh và các cận số nút
-    status: ''
+    title: Binary trees, m-ary trees, and node-count bounds
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2307,8 +2307,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: trees-008
-    title: Cây khung và mối liên hệ với đồ thị gốc
-    status: ''
+    title: Spanning trees and their relationship to the underlying graph
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2316,8 +2316,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: trees-009
-    title: Đếm cây và các bài toán tổ hợp trên cây
-    status: ''
+    title: Counting trees and combinatorial problems on trees
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2325,8 +2325,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: trees-010
-    title: Chứng minh tính chất của cây bằng quy nạp cấu trúc
-    status: ''
+    title: Proving tree properties via structural induction
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2334,8 +2334,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: trees-011
-    title: Mô hình phân cấp, cây quyết định và biểu thức toán học
-    status: ''
+    title: Hierarchies, decision trees, and expression trees
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2343,11 +2343,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: paths-and-networks
-  title: Đường đi và mạng
+  title: Paths and Networks
   childs:
   - slug: paths-and-networks-001
-    title: Đường đi ngắn nhất và các giả thiết về trọng số
-    status: ''
+    title: Shortest paths and edge-weight assumptions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2355,8 +2355,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: paths-and-networks-002
-    title: Khoảng cách đồ thị và các tính chất của khoảng cách
-    status: ''
+    title: Graph distance and metric properties
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2364,8 +2364,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: paths-and-networks-003
-    title: Đường đi Euler, chu trình Euler và điều kiện tồn tại
-    status: ''
+    title: Eulerian trails, Eulerian circuits, and existence conditions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2373,8 +2373,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: paths-and-networks-004
-    title: Đường đi Hamilton, chu trình Hamilton và sự khác biệt với Euler
-    status: ''
+    title: Hamiltonian paths, cycles, and differences from Eulerian graphs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2382,8 +2382,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: paths-and-networks-005
-    title: Đồ thị có hướng không chu trình và thứ tự tô-pô
-    status: ''
+    title: Directed acyclic graphs and topological ordering
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2391,8 +2391,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: paths-and-networks-006
-    title: Điểm khớp, cạnh cầu và tính bền vững của kết nối
-    status: ''
+    title: Articulation points, bridges, and network resilience
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2400,8 +2400,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: paths-and-networks-007
-    title: Lát cắt, khả năng liên thông và các đường đi rời nhau
-    status: ''
+    title: Cuts, k-connectivity, and disjoint paths
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2409,8 +2409,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: paths-and-networks-008
-    title: Định lý Menger và quan hệ giữa đường đi với lát cắt
-    status: ''
+    title: Menger's theorem linking disjoint paths and cuts
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2418,8 +2418,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: paths-and-networks-009
-    title: Mạng luồng, sức chứa và điều kiện bảo toàn luồng
-    status: ''
+    title: Flow networks, capacities, and flow conservation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2427,8 +2427,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: paths-and-networks-010
-    title: Định lý luồng cực đại–lát cắt cực tiểu
-    status: ''
+    title: Max-flow min-cut theorem
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2436,8 +2436,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: paths-and-networks-011
-    title: Ghép cặp trong đồ thị hai phía và điều kiện Hall
-    status: ''
+    title: Bipartite matching and Hall's marriage condition
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2445,8 +2445,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: paths-and-networks-012
-    title: Phủ đỉnh, ghép cặp và các quan hệ cực tiểu–cực đại
-    status: ''
+    title: Vertex covers, matchings, and min-max duality
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2454,11 +2454,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: probability-basics
-  title: Xác suất cơ sở
+  title: Probability Fundamentals
   childs:
   - slug: probability-basics-001
-    title: Phép thử ngẫu nhiên, không gian mẫu và biến cố
-    status: ''
+    title: Random experiments, sample spaces, and events
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2466,8 +2466,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-basics-002
-    title: Các phép toán trên biến cố và quan hệ với tập hợp
-    status: ''
+    title: Event operations and correspondence with set operations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2475,8 +2475,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-basics-003
-    title: Các tiên đề xác suất và hệ quả cơ bản
-    status: ''
+    title: Probability axioms and basic corollaries
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2484,8 +2484,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-basics-004
-    title: Mô hình hữu hạn đồng khả năng và phép đếm
-    status: ''
+    title: Finite uniform probability spaces and counting
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2493,8 +2493,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-basics-005
-    title: Xác suất của hợp, giao và biến cố đối
-    status: ''
+    title: Probability of unions, intersections, and complements
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2502,8 +2502,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-basics-006
-    title: Xác suất có điều kiện và điều kiện xác định
-    status: ''
+    title: Conditional probability and conditioning requirements
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2511,8 +2511,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-basics-007
-    title: Công thức nhân và chuỗi điều kiện
-    status: ''
+    title: Multiplication rule and chain rule of probability
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2520,8 +2520,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-basics-008
-    title: Công thức xác suất toàn phần
-    status: ''
+    title: Law of total probability
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2529,8 +2529,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-basics-009
-    title: Định lý Bayes và ảnh hưởng của xác suất nền
-    status: ''
+    title: Bayes' theorem and the effect of base rates
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2538,8 +2538,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-basics-010
-    title: Độc lập giữa hai biến cố và độc lập đồng thời
-    status: ''
+    title: Pairwise vs. mutual independence of events
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2547,8 +2547,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-basics-011
-    title: Phân biệt độc lập với xung khắc
-    status: ''
+    title: Independence vs. mutual exclusivity
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2556,8 +2556,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-basics-012
-    title: Cận hợp và đánh giá xác suất của nhiều sự kiện
-    status: ''
+    title: Union bound and bounding multiple events
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2565,8 +2565,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-basics-013
-    title: Xây dựng mô hình xác suất từ giả thiết thay vì trực giác
-    status: ''
+    title: Building probability models from explicit assumptions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2574,11 +2574,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: random-variables
-  title: Biến ngẫu nhiên
+  title: Random Variables
   childs:
   - slug: random-variables-001
-    title: Biến ngẫu nhiên là hàm từ kết quả phép thử đến giá trị
-    status: ''
+    title: Random variables as functions from sample outcomes to values
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2586,8 +2586,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: random-variables-002
-    title: Biến ngẫu nhiên rời rạc và hàm khối xác suất
-    status: ''
+    title: Discrete random variables and probability mass functions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2595,8 +2595,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: random-variables-003
-    title: Biến ngẫu nhiên liên tục và hàm mật độ
-    status: ''
+    title: Continuous random variables and probability density functions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2604,8 +2604,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: random-variables-004
-    title: Hàm phân phối tích lũy và các tính chất
-    status: ''
+    title: Cumulative distribution functions and properties
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2613,8 +2613,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: random-variables-005
-    title: Phân phối chung của nhiều biến ngẫu nhiên
-    status: ''
+    title: Joint distributions of multiple random variables
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2622,8 +2622,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: random-variables-006
-    title: Phân phối biên và phân phối có điều kiện
-    status: ''
+    title: Marginal and conditional distributions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2631,8 +2631,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: random-variables-007
-    title: Độc lập của các biến ngẫu nhiên
-    status: ''
+    title: Independence of random variables
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2640,8 +2640,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: random-variables-008
-    title: Biến chỉ báo và cách biểu diễn số lượng sự kiện
-    status: ''
+    title: Indicator random variables and counting events
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2649,8 +2649,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: random-variables-009
-    title: Hàm của biến ngẫu nhiên và phân phối kết quả
-    status: ''
+    title: Functions of random variables and derived distributions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2658,8 +2658,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: random-variables-010
-    title: Biến đổi tuyến tính và thay đổi thang đo
-    status: ''
+    title: Linear transformations and rescaling
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2667,8 +2667,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: random-variables-011
-    title: Vectơ ngẫu nhiên và mối liên hệ giữa các thành phần
-    status: ''
+    title: Random vectors and relationships between components
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2676,11 +2676,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: probability-distributions
-  title: Phân phối xác suất
+  title: Probability Distributions
   childs:
   - slug: probability-distributions-001
-    title: Phân phối Bernoulli và một phép thử hai kết quả
-    status: ''
+    title: Bernoulli distribution and binary trials
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2688,8 +2688,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-distributions-002
-    title: Phân phối nhị thức và số lần thành công
-    status: ''
+    title: Binomial distribution and success counts
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2697,8 +2697,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-distributions-003
-    title: Phân phối hình học và số lần chờ đầu tiên
-    status: ''
+    title: Geometric distribution and trials until first success
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2706,8 +2706,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-distributions-004
-    title: Phân phối nhị thức âm và quy ước đếm
-    status: ''
+    title: Negative binomial distribution and counting conventions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2715,8 +2715,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-distributions-005
-    title: Phân phối siêu bội và lấy mẫu không hoàn lại
-    status: ''
+    title: Hypergeometric distribution and sampling without replacement
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2724,8 +2724,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-distributions-006
-    title: Phân phối Poisson và mô hình đếm sự kiện
-    status: ''
+    title: Poisson distribution and event-count modeling
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2733,8 +2733,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-distributions-007
-    title: Phân phối đều rời rạc và phân phối đều liên tục
-    status: ''
+    title: Discrete and continuous uniform distributions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2742,8 +2742,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-distributions-008
-    title: Phân phối mũ và thời gian chờ
-    status: ''
+    title: Exponential distribution and waiting times
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2751,8 +2751,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-distributions-009
-    title: Phân phối chuẩn và chuẩn hóa
-    status: ''
+    title: Normal distribution and standardization
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2760,8 +2760,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-distributions-010
-    title: Phân phối đa thức và nhiều loại kết quả
-    status: ''
+    title: Multinomial distribution and multi-category outcomes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2769,8 +2769,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-distributions-011
-    title: Phân phối beta, gamma và quan hệ với các mô hình xác suất
-    status: ''
+    title: Beta and gamma distributions in probability modeling
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2778,8 +2778,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-distributions-012
-    title: Quan hệ xấp xỉ giữa các phân phối và điều kiện sử dụng
-    status: ''
+    title: Approximations between distributions and validity conditions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2787,8 +2787,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-distributions-013
-    title: Lựa chọn phân phối từ cơ chế sinh dữ liệu
-    status: ''
+    title: Selecting distributions from data-generating mechanisms
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2796,11 +2796,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: expectations-and-convergence
-  title: Kỳ vọng và hội tụ
+  title: Expectation and Convergence
   childs:
   - slug: expectations-and-convergence-001
-    title: Kỳ vọng trong trường hợp rời rạc và liên tục
-    status: ''
+    title: Expectation in discrete and continuous cases
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2808,8 +2808,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: expectations-and-convergence-002
-    title: Tính tuyến tính của kỳ vọng
-    status: ''
+    title: Linearity of expectation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2817,8 +2817,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: expectations-and-convergence-003
-    title: Kỳ vọng có điều kiện và quy tắc kỳ vọng lặp
-    status: ''
+    title: Conditional expectation and the law of total expectation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2826,8 +2826,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: expectations-and-convergence-004
-    title: Phương sai, độ lệch chuẩn và phép biến đổi tuyến tính
-    status: ''
+    title: Variance, standard deviation, and linear transformations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2835,8 +2835,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: expectations-and-convergence-005
-    title: Hiệp phương sai, tương quan và sự phụ thuộc
-    status: ''
+    title: Covariance, correlation, and dependence
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2844,8 +2844,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: expectations-and-convergence-006
-    title: Phương sai của tổng và vai trò của giả thiết độc lập
-    status: ''
+    title: Variance of sums and the role of independence
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2853,8 +2853,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: expectations-and-convergence-007
-    title: Mômen (moment) và hàm sinh xác suất
-    status: ''
+    title: Moments and probability generating functions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2862,8 +2862,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: expectations-and-convergence-008
-    title: Hàm sinh mômen và cách dùng để đánh giá xác suất
-    status: ''
+    title: Moment generating functions and bounding probabilities
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2871,8 +2871,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: expectations-and-convergence-009
-    title: Bất đẳng thức Markov và giới hạn từ kỳ vọng
-    status: ''
+    title: Markov's inequality and expectation-based bounds
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2880,8 +2880,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: expectations-and-convergence-010
-    title: Bất đẳng thức Chebyshev và giới hạn từ phương sai
-    status: ''
+    title: Chebyshev's inequality and variance-based bounds
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2889,8 +2889,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: expectations-and-convergence-011
-    title: Cận Chernoff và hiện tượng tập trung xác suất
-    status: ''
+    title: Chernoff bounds and concentration of measure
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2898,8 +2898,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: expectations-and-convergence-012
-    title: Luật số lớn và ý nghĩa của trung bình mẫu
-    status: ''
+    title: Law of large numbers and sample-mean behavior
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2907,8 +2907,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: expectations-and-convergence-013
-    title: Định lý giới hạn trung tâm và các giả thiết áp dụng
-    status: ''
+    title: Central limit theorem and applicability conditions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2916,8 +2916,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: expectations-and-convergence-014
-    title: Phân biệt hội tụ gần chắc chắn, theo xác suất và theo phân phối
-    status: ''
+    title: Almost sure, in-probability, and in-distribution convergence
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2925,8 +2925,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: expectations-and-convergence-015
-    title: Ứng dụng kỳ vọng vào số lần thử và thời gian chờ
-    status: ''
+    title: Applying expectation to trial counts and waiting times
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2934,11 +2934,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: statistics-and-inference
-  title: Thống kê và suy luận
+  title: Statistics and Inference
   childs:
   - slug: statistics-and-inference-001
-    title: Tổng thể, mẫu và cơ chế thu thập dữ liệu
-    status: ''
+    title: Populations, samples, and data collection mechanisms
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2946,8 +2946,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: statistics-and-inference-002
-    title: Tham số, thống kê và phân phối lấy mẫu
-    status: ''
+    title: Parameters, statistics, and sampling distributions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2955,8 +2955,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: statistics-and-inference-003
-    title: Trung bình, trung vị, phân vị và các thước đo phân tán
-    status: ''
+    title: Mean, median, quantiles, and dispersion measures
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2964,8 +2964,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: statistics-and-inference-004
-    title: Ước lượng điểm, độ chệch và tính nhất quán
-    status: ''
+    title: Point estimation, bias, and consistency
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2973,8 +2973,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: statistics-and-inference-005
-    title: Sai số chuẩn và sự khác biệt với độ lệch chuẩn
-    status: ''
+    title: Standard error vs. standard deviation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2982,8 +2982,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: statistics-and-inference-006
-    title: Khoảng tin cậy và cách diễn giải đúng
-    status: ''
+    title: Confidence intervals and proper interpretation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2991,8 +2991,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: statistics-and-inference-007
-    title: Giả thuyết không, giả thuyết đối và thống kê kiểm định
-    status: ''
+    title: Null hypotheses, alternative hypotheses, and test statistics
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3000,8 +3000,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: statistics-and-inference-008
-    title: Giá trị p, mức ý nghĩa và giới hạn kết luận
-    status: ''
+    title: p-values, significance levels, and inferential limits
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3009,8 +3009,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: statistics-and-inference-009
-    title: Sai lầm loại I, sai lầm loại II và lực kiểm định
-    status: ''
+    title: Type I errors, Type II errors, and statistical power
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3018,8 +3018,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: statistics-and-inference-010
-    title: Cỡ mẫu, kích thước hiệu ứng và ý nghĩa thực tế
-    status: ''
+    title: Sample size, effect size, and practical significance
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3027,8 +3027,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: statistics-and-inference-011
-    title: Ước lượng hợp lý cực đại và ý tưởng suy luận Bayes
-    status: ''
+    title: Maximum likelihood estimation and Bayesian inference
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3036,8 +3036,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: statistics-and-inference-012
-    title: Bootstrap, lấy mẫu lại và đánh giá độ bất định
-    status: ''
+    title: Bootstrapping, resampling, and uncertainty quantification
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3045,8 +3045,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: statistics-and-inference-013
-    title: Tương quan, hồi quy và giới hạn suy luận nhân quả
-    status: ''
+    title: Correlation, regression, and limits of causal inference
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3054,8 +3054,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: statistics-and-inference-014
-    title: Thiên lệch chọn mẫu, kiểm định nhiều lần và khả năng tái lập
-    status: ''
+    title: Selection bias, multiple testing, and reproducibility
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3063,11 +3063,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: information-theory
-  title: Lý thuyết thông tin
+  title: Information Theory
   childs:
   - slug: information-theory-001
-    title: Tự thông tin và độ bất ngờ của một kết quả
-    status: ''
+    title: Self-information and surprise of an outcome
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3075,8 +3075,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: information-theory-002
-    title: Entropy và mức độ bất định của phân phối
-    status: ''
+    title: Entropy and uncertainty of a distribution
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3084,8 +3084,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: information-theory-003
-    title: Entropy chung, entropy có điều kiện và quy tắc chuỗi
-    status: ''
+    title: Joint entropy, conditional entropy, and chain rule
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3093,8 +3093,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: information-theory-004
-    title: Thông tin tương hỗ và mức độ phụ thuộc
-    status: ''
+    title: Mutual information and statistical dependence
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3102,8 +3102,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: information-theory-005
-    title: Độ phân kỳ KL và điều kiện để giá trị hữu hạn
-    status: ''
+    title: KL divergence and finiteness conditions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3111,8 +3111,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: information-theory-006
-    title: Entropy chéo và quan hệ với sai khác phân phối
-    status: ''
+    title: Cross-entropy and distributional mismatch
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3120,8 +3120,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: information-theory-007
-    title: Mã nhị phân, độ dài từ mã và tính giải mã duy nhất
-    status: ''
+    title: Binary codes, codeword lengths, and unique decodability
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3129,8 +3129,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: information-theory-008
-    title: Mã tiền tố và bất đẳng thức Kraft
-    status: ''
+    title: Prefix-free codes and Kraft's inequality
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3138,8 +3138,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: information-theory-009
-    title: Giới hạn nén không mất dữ liệu và độ dài mã trung bình
-    status: ''
+    title: Lossless compression limits and expected code length
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3147,8 +3147,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: information-theory-010
-    title: Khoảng cách Hamming và ý tưởng phát hiện, sửa lỗi
-    status: ''
+    title: Hamming distance and error detection and correction
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3156,8 +3156,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: information-theory-011
-    title: Mối liên hệ giữa thông tin, xác suất và lựa chọn biểu diễn
-    status: ''
+    title: Connections among information, probability, and representation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3165,11 +3165,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: vectors-and-spaces
-  title: Vectơ và không gian
+  title: Vectors and Vector Spaces
   childs:
   - slug: vectors-and-spaces-001
-    title: Đại lượng vô hướng, vectơ và cách biểu diễn tọa độ
-    status: ''
+    title: Scalars, vectors, and coordinate representations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3177,8 +3177,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: vectors-and-spaces-002
-    title: Phép cộng vectơ và phép nhân với vô hướng
-    status: ''
+    title: Vector addition and scalar multiplication
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3186,8 +3186,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: vectors-and-spaces-003
-    title: Không gian vectơ và các tiên đề
-    status: ''
+    title: Vector spaces and defining axioms
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3195,8 +3195,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: vectors-and-spaces-004
-    title: Không gian con và cách kiểm tra
-    status: ''
+    title: Subspaces and subspace tests
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3204,8 +3204,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: vectors-and-spaces-005
-    title: Tổ hợp tuyến tính và không gian sinh
-    status: ''
+    title: Linear combinations and span
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3213,8 +3213,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: vectors-and-spaces-006
-    title: Độc lập tuyến tính và phụ thuộc tuyến tính
-    status: ''
+    title: Linear independence and linear dependence
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3222,8 +3222,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: vectors-and-spaces-007
-    title: Cơ sở, tọa độ theo cơ sở và số chiều
-    status: ''
+    title: Bases, basis coordinates, and dimension
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3231,8 +3231,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: vectors-and-spaces-008
-    title: Ánh xạ tuyến tính và các tính chất bảo toàn
-    status: ''
+    title: Linear transformations and linearity preservation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3240,8 +3240,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: vectors-and-spaces-009
-    title: Hạt nhân, ảnh và định lý liên hệ hạng với số chiều hạt nhân
-    status: ''
+    title: Kernel, image, and the rank-nullity theorem
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3249,8 +3249,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: vectors-and-spaces-010
-    title: Tích vô hướng, độ dài và góc
-    status: ''
+    title: Inner products, vector norms, and angles
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3258,8 +3258,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: vectors-and-spaces-011
-    title: Chuẩn vectơ, khoảng cách và các chuẩn thường gặp
-    status: ''
+    title: Vector norms, metrics, and standard p-norms
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3267,8 +3267,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: vectors-and-spaces-012
-    title: Trực giao, trực chuẩn và phép chiếu
-    status: ''
+    title: Orthogonality, orthonormality, and projections
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3276,11 +3276,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: matrices-and-linear-systems
-  title: Ma trận và hệ tuyến tính
+  title: Matrices and Linear Systems
   childs:
   - slug: matrices-and-linear-systems-001
-    title: Ma trận, kích thước và các loại ma trận cơ bản
-    status: ''
+    title: Matrices, dimensions, and special matrix types
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3288,8 +3288,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: matrices-and-linear-systems-002
-    title: Cộng, nhân, chuyển vị và các quy tắc đại số
-    status: ''
+    title: Addition, multiplication, transposition, and matrix algebra
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3297,8 +3297,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: matrices-and-linear-systems-003
-    title: Ma trận biểu diễn ánh xạ tuyến tính
-    status: ''
+    title: Matrix representations of linear transformations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3306,8 +3306,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: matrices-and-linear-systems-004
-    title: Hợp thành ánh xạ và phép nhân ma trận
-    status: ''
+    title: Composition of linear maps and matrix multiplication
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3315,8 +3315,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: matrices-and-linear-systems-005
-    title: Hệ phương trình tuyến tính và ma trận mở rộng
-    status: ''
+    title: Systems of linear equations and augmented matrices
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3324,8 +3324,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: matrices-and-linear-systems-006
-    title: Biến đổi sơ cấp, dạng bậc thang và khử Gauss
-    status: ''
+    title: Elementary row operations, echelon form, and Gaussian elimination
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3333,8 +3333,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: matrices-and-linear-systems-007
-    title: Điều kiện có nghiệm, vô nghiệm và nghiệm duy nhất
-    status: ''
+    title: Consistency, no-solution, and unique-solution conditions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3342,8 +3342,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: matrices-and-linear-systems-008
-    title: Hạng ma trận và cấu trúc tập nghiệm
-    status: ''
+    title: Matrix rank and solution-set structure
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3351,8 +3351,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: matrices-and-linear-systems-009
-    title: Ma trận khả nghịch và hệ phương trình
-    status: ''
+    title: Invertible matrices and solving linear systems
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3360,8 +3360,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: matrices-and-linear-systems-010
-    title: Định thức và ý nghĩa về biến đổi thể tích
-    status: ''
+    title: Determinants and volume scaling
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3369,8 +3369,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: matrices-and-linear-systems-011
-    title: Đổi cơ sở và biểu diễn của cùng một ánh xạ
-    status: ''
+    title: Change of basis and similarity transformations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3378,8 +3378,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: matrices-and-linear-systems-012
-    title: Ma trận thưa, ma trận khối và ý nghĩa cấu trúc
-    status: ''
+    title: Sparse matrices, block matrices, and structural properties
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3387,11 +3387,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: eigenvalues-and-decompositions
-  title: Trị riêng và phân rã
+  title: Eigenvalues and Matrix Decompositions
   childs:
   - slug: eigenvalues-and-decompositions-001
-    title: Trị riêng, vectơ riêng và phương trình đặc trưng
-    status: ''
+    title: Eigenvalues, eigenvectors, and characteristic equations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3399,8 +3399,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: eigenvalues-and-decompositions-002
-    title: Không gian riêng và bội của trị riêng
-    status: ''
+    title: Eigenspaces and algebraic vs. geometric multiplicity
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3408,8 +3408,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: eigenvalues-and-decompositions-003
-    title: Điều kiện chéo hóa và vai trò của cơ sở vectơ riêng
-    status: ''
+    title: Diagonalization conditions and eigenbases
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3417,8 +3417,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: eigenvalues-and-decompositions-004
-    title: Ma trận đối xứng và định lý phổ
-    status: ''
+    title: Symmetric matrices and the spectral theorem
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3426,8 +3426,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: eigenvalues-and-decompositions-005
-    title: Ma trận xác định dương và dạng toàn phương
-    status: ''
+    title: Positive definite matrices and quadratic forms
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3435,8 +3435,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: eigenvalues-and-decompositions-006
-    title: Phân rã LU và giải nhiều hệ với cùng ma trận
-    status: ''
+    title: LU decomposition and solving multiple right-hand sides
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3444,8 +3444,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: eigenvalues-and-decompositions-007
-    title: Phân rã QR và cơ sở trực chuẩn
-    status: ''
+    title: QR decomposition and orthonormal bases
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3453,8 +3453,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: eigenvalues-and-decompositions-008
-    title: Phân rã giá trị kỳ dị (SVD)
-    status: ''
+    title: Singular Value Decomposition (SVD)
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3462,8 +3462,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: eigenvalues-and-decompositions-009
-    title: Hạng thấp và xấp xỉ ma trận
-    status: ''
+    title: Low-rank matrix approximation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3471,8 +3471,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: eigenvalues-and-decompositions-010
-    title: Bài toán bình phương tối thiểu và phần dư trực giao
-    status: ''
+    title: Least squares problems and orthogonal residuals
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3480,8 +3480,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: eigenvalues-and-decompositions-011
-    title: Ứng dụng phổ và lũy thừa ma trận vào quá trình lặp
-    status: ''
+    title: Spectral methods and matrix powers in iterative processes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3489,11 +3489,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: single-variable-calculus
-  title: Giải tích một biến
+  title: Single-Variable Calculus
   childs:
   - slug: single-variable-calculus-001
-    title: Hàm số thực, miền xác định và đồ thị
-    status: ''
+    title: Real-valued functions, domains, and graphs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3501,8 +3501,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: single-variable-calculus-002
-    title: Giới hạn hàm và giới hạn dãy
-    status: ''
+    title: Limits of functions and sequences
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3510,8 +3510,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: single-variable-calculus-003
-    title: Tính liên tục và các tính chất trên khoảng đóng
-    status: ''
+    title: Continuity and properties on closed intervals
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3519,8 +3519,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: single-variable-calculus-004
-    title: Đạo hàm và tốc độ biến thiên cục bộ
-    status: ''
+    title: Derivatives and local rates of change
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3528,8 +3528,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: single-variable-calculus-005
-    title: Quy tắc đạo hàm và quy tắc dây chuyền
-    status: ''
+    title: Differentiation rules and the chain rule
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3537,8 +3537,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: single-variable-calculus-006
-    title: Định lý giá trị trung bình và các giả thiết áp dụng
-    status: ''
+    title: Mean value theorem and its hypotheses
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3546,8 +3546,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: single-variable-calculus-007
-    title: Đơn điệu, cực trị và phân tích đồ thị
-    status: ''
+    title: Monotonicity, extrema, and curve analysis
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3555,8 +3555,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: single-variable-calculus-008
-    title: Khai triển Taylor và phần dư xấp xỉ
-    status: ''
+    title: Taylor expansions and approximation remainders
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3564,8 +3564,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: single-variable-calculus-009
-    title: Nguyên hàm và tích phân xác định
-    status: ''
+    title: Antiderivatives and definite integrals
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3573,8 +3573,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: single-variable-calculus-010
-    title: Định lý cơ bản của giải tích
-    status: ''
+    title: Fundamental theorem of calculus
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3582,8 +3582,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: single-variable-calculus-011
-    title: Tích phân suy rộng và điều kiện hội tụ
-    status: ''
+    title: Improper integrals and convergence criteria
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3591,8 +3591,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: single-variable-calculus-012
-    title: Chuỗi số và các tiêu chuẩn hội tụ cơ bản
-    status: ''
+    title: Infinite series and basic convergence tests
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3600,8 +3600,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: single-variable-calculus-013
-    title: Chuỗi lũy thừa và bán kính hội tụ
-    status: ''
+    title: Power series and radius of convergence
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3609,8 +3609,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: single-variable-calculus-014
-    title: Đánh giá tổng bằng tích phân trong bài toán tăng trưởng
-    status: ''
+    title: Integral bounds for summations in growth analysis
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3618,11 +3618,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: multivariable-calculus
-  title: Giải tích nhiều biến
+  title: Multivariable Calculus
   childs:
   - slug: multivariable-calculus-001
-    title: Hàm nhiều biến và không gian đầu vào
-    status: ''
+    title: Multivariable functions and input spaces
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3630,8 +3630,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multivariable-calculus-002
-    title: Giới hạn, liên tục và đường tiếp cận
-    status: ''
+    title: Multivariable limits, continuity, and approach paths
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3639,8 +3639,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multivariable-calculus-003
-    title: Đạo hàm riêng và sự phụ thuộc theo từng biến
-    status: ''
+    title: Partial derivatives and coordinate-wise variation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3648,8 +3648,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multivariable-calculus-004
-    title: Gradient và hướng tăng nhanh nhất
-    status: ''
+    title: Gradients and direction of steepest ascent
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3657,8 +3657,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multivariable-calculus-005
-    title: Đạo hàm theo hướng và vai trò của chuẩn
-    status: ''
+    title: Directional derivatives and unit-vector normalization
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3666,8 +3666,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multivariable-calculus-006
-    title: Khả vi toàn phần và xấp xỉ tuyến tính
-    status: ''
+    title: Total differentiability and linear approximation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3675,8 +3675,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multivariable-calculus-007
-    title: Ma trận Jacobian của ánh xạ nhiều đầu ra
-    status: ''
+    title: Jacobian matrices for vector-valued functions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3684,8 +3684,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multivariable-calculus-008
-    title: Quy tắc dây chuyền với nhiều biến
-    status: ''
+    title: Multivariable chain rule
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3693,8 +3693,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multivariable-calculus-009
-    title: Ma trận Hessian và thông tin độ cong
-    status: ''
+    title: Hessian matrices and curvature information
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3702,8 +3702,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multivariable-calculus-010
-    title: Điểm dừng, cực trị và điểm yên ngựa
-    status: ''
+    title: Critical points, extrema, and saddle points
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3711,8 +3711,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multivariable-calculus-011
-    title: Tích phân nhiều chiều và đổi biến
-    status: ''
+    title: Multiple integrals and change of variables
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3720,8 +3720,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multivariable-calculus-012
-    title: Khai triển Taylor nhiều biến và ước lượng cục bộ
-    status: ''
+    title: Multivariable Taylor expansion and local approximation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3729,11 +3729,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: optimization
-  title: Tối ưu hóa
+  title: Optimization
   childs:
   - slug: optimization-001
-    title: Biến quyết định, hàm mục tiêu và miền khả thi
-    status: ''
+    title: Decision variables, objective functions, and feasible regions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3741,8 +3741,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: optimization-002
-    title: Bài toán có ràng buộc và không có ràng buộc
-    status: ''
+    title: Constrained vs. unconstrained optimization problems
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3750,8 +3750,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: optimization-003
-    title: Cực tiểu cục bộ, cực tiểu toàn cục và sự tồn tại nghiệm
-    status: ''
+    title: Local minima, global minima, and solution existence
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3759,8 +3759,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: optimization-004
-    title: Tập lồi, tổ hợp lồi và hàm lồi
-    status: ''
+    title: Convex sets, convex combinations, and convex functions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3768,8 +3768,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: optimization-005
-    title: Điều kiện bậc nhất và bậc hai cho cực trị
-    status: ''
+    title: First-order and second-order optimality conditions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3777,8 +3777,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: optimization-006
-    title: Ý nghĩa của tính lồi đối với nghiệm tối ưu
-    status: ''
+    title: Why convexity guarantees global optimality
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3786,8 +3786,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: optimization-007
-    title: Nhân tử Lagrange cho ràng buộc đẳng thức
-    status: ''
+    title: Lagrange multipliers for equality constraints
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3795,8 +3795,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: optimization-008
-    title: Điều kiện KKT và các giả thiết chính quy
-    status: ''
+    title: KKT conditions and constraint qualifications
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3804,8 +3804,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: optimization-009
-    title: Quy hoạch tuyến tính và hình học miền đa diện
-    status: ''
+    title: Linear programming and polyhedral geometry
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3813,8 +3813,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: optimization-010
-    title: Đối ngẫu và các cận cho giá trị tối ưu
-    status: ''
+    title: Duality and bounds on optimal values
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3822,8 +3822,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: optimization-011
-    title: Hạ gradient, lựa chọn bước và tiêu chí dừng
-    status: ''
+    title: Gradient descent, step-size selection, and stopping criteria
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3831,8 +3831,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: optimization-012
-    title: Phương pháp Newton và vai trò của độ cong
-    status: ''
+    title: Newton's method and second-order curvature
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3840,8 +3840,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: optimization-013
-    title: Điều chuẩn và đánh đổi giữa độ khớp với độ ổn định
-    status: ''
+    title: Regularization and balancing fit vs. stability
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3849,8 +3849,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: optimization-014
-    title: Mô hình hóa tối ưu rời rạc và giới hạn của nới lỏng liên tục
-    status: ''
+    title: Discrete optimization modeling and limits of continuous relaxation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3858,11 +3858,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: numerical-computation
-  title: Tính toán số
+  title: Numerical Computation
   childs:
   - slug: numerical-computation-001
-    title: Phân biệt bài toán toán học với cách giải gần đúng
-    status: ''
+    title: Exact mathematical problems vs. numerical approximations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3870,8 +3870,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: numerical-computation-002
-    title: Sai số tuyệt đối, sai số tương đối và số chữ số có nghĩa
-    status: ''
+    title: Absolute error, relative error, and significant digits
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3879,8 +3879,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: numerical-computation-003
-    title: Biểu diễn dấu phẩy động và giới hạn độ chính xác
-    status: ''
+    title: Floating-point representation and precision limits
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3888,8 +3888,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: numerical-computation-004
-    title: Làm tròn, mất chữ số và hiện tượng triệt tiêu
-    status: ''
+    title: Rounding, loss of significance, and catastrophic cancellation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3897,8 +3897,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: numerical-computation-005
-    title: Sai số dữ liệu đầu vào, sai số rời rạc hóa và sai số tính toán
-    status: ''
+    title: Input, discretization, and roundoff errors
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3906,8 +3906,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: numerical-computation-006
-    title: Độ nhạy của bài toán và số điều kiện
-    status: ''
+    title: Problem sensitivity and condition numbers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3915,8 +3915,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: numerical-computation-007
-    title: Tính ổn định của phương pháp và lan truyền sai số
-    status: ''
+    title: Numerical stability and error propagation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3924,8 +3924,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: numerical-computation-008
-    title: Tìm nghiệm gần đúng và tiêu chí kiểm tra phần dư
-    status: ''
+    title: Root finding and residual-based convergence checks
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3933,8 +3933,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: numerical-computation-009
-    title: Giải hệ tuyến tính trong số học hữu hạn
-    status: ''
+    title: Solving linear systems in finite-precision arithmetic
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3942,8 +3942,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: numerical-computation-010
-    title: Nội suy và xấp xỉ hàm
-    status: ''
+    title: Interpolation and function approximation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3951,8 +3951,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: numerical-computation-011
-    title: Tích phân số và sự cân bằng giữa bước lưới với sai số
-    status: ''
+    title: Numerical integration and step-size vs. error trade-offs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3960,8 +3960,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: numerical-computation-012
-    title: Monte Carlo và đánh giá độ bất định của ước lượng
-    status: ''
+    title: Monte Carlo methods and estimator uncertainty
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3969,8 +3969,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: numerical-computation-013
-    title: Kiểm tra hội tụ, độ chính xác và khả năng tái lập kết quả
-    status: ''
+    title: Checking convergence, accuracy, and reproducibility
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3978,11 +3978,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: models-and-practice
-  title: Mô hình và thực hành
+  title: Modeling and Practice
   childs:
   - slug: models-and-practice-001
-    title: Từ bài toán thực tế đến biến, miền giá trị và giả thiết
-    status: ''
+    title: From real-world problems to variables, domains, and assumptions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3990,8 +3990,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: models-and-practice-002
-    title: Chọn mô hình tập hợp, quan hệ, hàm hoặc đồ thị
-    status: ''
+    title: Choosing set, relation, function, or graph models
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3999,8 +3999,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: models-and-practice-003
-    title: Viết đặc tả bằng logic và tìm phản ví dụ
-    status: ''
+    title: Writing logical specifications and finding counterexamples
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4008,8 +4008,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: models-and-practice-004
-    title: Chứng minh tính chất bằng quy nạp và bất biến
-    status: ''
+    title: Proving properties using induction and invariants
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4017,8 +4017,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: models-and-practice-005
-    title: Đếm cấu hình bằng nhiều phương pháp để đối chiếu
-    status: ''
+    title: Counting configurations via multiple methods for cross-checking
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4026,8 +4026,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: models-and-practice-006
-    title: Lập và giải truy hồi cho một quá trình rời rạc
-    status: ''
+    title: Formulating and solving recurrences for discrete processes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4035,8 +4035,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: models-and-practice-007
-    title: Xây dựng mô hình xác suất và kiểm tra giả thiết độc lập
-    status: ''
+    title: Building probability models and testing independence assumptions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4044,8 +4044,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: models-and-practice-008
-    title: Phân tích dữ liệu với ước lượng và độ bất định
-    status: ''
+    title: Analyzing data with estimates and uncertainty bounds
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4053,8 +4053,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: models-and-practice-009
-    title: Biểu diễn phép biến đổi bằng vectơ và ma trận
-    status: ''
+    title: Representing transformations with vectors and matrices
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4062,8 +4062,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: models-and-practice-010
-    title: Chọn công cụ giải tích hoặc tối ưu hóa cho một mô hình
-    status: ''
+    title: Selecting calculus or optimization tools for a model
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4071,8 +4071,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: models-and-practice-011
-    title: Đối chiếu lời giải chính xác, lời giải số và mô phỏng
-    status: ''
+    title: Cross-checking exact solutions, numerical methods, and simulations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4080,8 +4080,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: models-and-practice-012
-    title: Kiểm tra trường hợp biên, đơn vị đo và mức độ nhạy
-    status: ''
+    title: Checking edge cases, units, and sensitivity
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4089,8 +4089,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: models-and-practice-013
-    title: Trình bày lập luận cùng giới hạn áp dụng của kết luận
-    status: ''
+    title: Presenting arguments with explicit scope and assumptions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''

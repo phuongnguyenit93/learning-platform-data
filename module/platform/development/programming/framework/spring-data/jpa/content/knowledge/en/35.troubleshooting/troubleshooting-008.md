@@ -1,4 +1,4 @@
-# DataIntegrityViolationException and Database Constraints
+# DataIntegrityViolationException and database constraint violations
 
 In Spring Data JPA, **DataIntegrityViolationException** typically occurs when a write operation violates a database integrity constraint, such as primary key, foreign key, UNIQUE, NOT NULL, or CHECK.
 

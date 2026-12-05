@@ -1,4 +1,4 @@
-# Testing Derived Queries, JPQL, Native SQL, and Specifications
+# Testing derived queries, JPQL, native SQL, and Specifications
 
 ## Objectives
 

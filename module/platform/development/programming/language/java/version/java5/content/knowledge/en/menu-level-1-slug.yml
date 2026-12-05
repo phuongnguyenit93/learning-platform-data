@@ -1,98 +1,98 @@
 menu:
-- title: Java 5 trong Java hiện đại
+- title: Java 5 in Modern Java
   slug: java-5-in-modern-java
   index: 0
-- title: Kiểu generic
+- title: Generic Types
   slug: generic-types
   index: 1
-- title: Phương thức generic
+- title: Generic Methods
   slug: generic-methods
   index: 2
-- title: Wildcard
+- title: Wildcards
   slug: wildcard
   index: 3
-- title: Xóa kiểu
+- title: Type Erasure
   slug: type-erasure
   index: 4
-- title: Thiết kế API generic
+- title: Designing Generic APIs
   slug: generic-api-design
   index: 5
-- title: Vòng lặp for-each
+- title: The for-each Loop
   slug: enhanced-for-loops
   index: 6
-- title: Boxing và unboxing
+- title: Autoboxing and Unboxing
   slug: autoboxing-unboxing
   index: 7
-- title: Enum
+- title: Enums
   slug: enum
   index: 8
-- title: EnumSet và EnumMap
+- title: EnumSet and EnumMap
   slug: enumset-enummap
   index: 9
 - title: Varargs
   slug: varargs
   index: 10
-- title: Static import
+- title: Static Imports
   slug: static-import
   index: 11
-- title: Annotation
+- title: Annotations
   slug: annotation
   index: 12
-- title: Annotation lúc chạy
+- title: Runtime Annotations
   slug: runtime-annotations
   index: 13
-- title: Reflection generic
+- title: Generic Reflection
   slug: reflection-generic
   index: 14
-- title: Kiểu trả về đồng biến
+- title: Covariant Return Types
   slug: covariant-return-types
   index: 15
-- title: Queue và PriorityQueue
+- title: Queue and PriorityQueue
   slug: queues-priorityqueue
   index: 16
-- title: Tiện ích collection
+- title: Collection and Array Utilities
   slug: collection-utilities
   index: 17
-- title: Mô hình bộ nhớ
+- title: Java Memory Model
   slug: java-memory-model
   index: 18
-- title: Executor
+- title: Executors
   slug: executor
   index: 19
-- title: Callable và Future
+- title: Callable and Future
   slug: callable-va-future
   index: 20
 - title: ThreadPoolExecutor
   slug: thread-pool-executor
   index: 21
-- title: Lập lịch tác vụ
+- title: Task Scheduling
   slug: task-scheduling
   index: 22
 - title: BlockingQueue
   slug: blocking-queue
   index: 23
-- title: Collection đồng thời
+- title: Concurrent Collections
   slug: concurrent-collections
   index: 24
-- title: Lock và Condition
+- title: Lock and Condition
   slug: lock-va-condition
   index: 25
 - title: ReadWriteLock
   slug: read-write-lock
   index: 26
-- title: Biến nguyên tử
+- title: Atomic Variables
   slug: atomic-variables
   index: 27
-- title: Phối hợp tác vụ
+- title: Synchronizers and Task Coordination
   slug: task-coordination
   index: 28
-- title: AQS và LockSupport
+- title: AQS and LockSupport
   slug: aqs-va-lock-support
   index: 29
-- title: Chẩn đoán luồng
+- title: Thread Diagnostics
   slug: thread-diagnostics
   index: 30
-- title: Formatter và printf
+- title: Formatter and printf
   slug: formatter-va-printf
   index: 31
 - title: Scanner
@@ -101,13 +101,13 @@ menu:
 - title: StringBuilder
   slug: string-builder
   index: 33
-- title: Unicode
+- title: Unicode and Supplementary Characters
   slug: unicode
   index: 34
-- title: Số thập phân
+- title: Decimal Arithmetic and BigDecimal
   slug: decimal-numbers
   index: 35
-- title: Toán học và bit
+- title: Math and Bitwise Operations
   slug: math-bit-operations
   index: 36
 - title: UUID
@@ -119,7 +119,7 @@ menu:
 - title: XPath
   slug: xpath
   index: 39
-- title: Kiểm tra XML Schema
+- title: XML Schema Validation
   slug: xml-schema-validation
   index: 40
 - title: SSLEngine
@@ -128,15 +128,15 @@ menu:
 - title: SASL
   slug: sasl
   index: 42
-- title: Giám sát JVM
+- title: JVM Monitoring and Management
   slug: jvm-monitoring
   index: 43
-- title: Java agent
+- title: Java Agents and Instrumentation
   slug: java-agent
   index: 44
-- title: JVM và hiệu năng
+- title: JVM Ergonomics and Performance
   slug: jvm-performance
   index: 45
-- title: Thực hành tổng hợp
+- title: Comprehensive Practice
   slug: java5-capstone
   index: 46

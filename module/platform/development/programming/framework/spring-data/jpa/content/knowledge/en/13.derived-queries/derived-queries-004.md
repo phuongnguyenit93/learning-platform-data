@@ -1,4 +1,4 @@
-# Querying by Equality, Comparison, Ranges, and Time in Spring Data JPA
+# Equality, comparison, range, and temporal conditions
 
 ## Learning objectives
 

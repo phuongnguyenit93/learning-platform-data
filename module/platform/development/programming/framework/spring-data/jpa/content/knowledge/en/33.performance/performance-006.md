@@ -1,4 +1,4 @@
-# Optimizing Joins, DISTINCT, Subqueries, and Large Filters
+# Optimizing joins, DISTINCT, subqueries, and large IN filters
 
 Spring Data JPA query performance depends on more than table row counts. A query can be slow because a JOIN multiplies rows, DISTINCT must deduplicate a large result set, a subquery executes with a poor plan, or an IN parameter list is too long.
 

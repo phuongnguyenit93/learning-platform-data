@@ -1,4 +1,4 @@
-# Evaluating Limit, Scrolling, and Specification APIs by Spring Data JPA Version
+# Evaluating newer APIs like Limit, scrolling, and Specification updates
 
 Spring Data JPA adds APIs across multiple release trains. Familiar capabilities such as Pageable and Specification have existed for a long time; newer APIs such as ScrollPosition/Window, Limit, PredicateSpecification, and fluent query operations only appear in specific versions.
 

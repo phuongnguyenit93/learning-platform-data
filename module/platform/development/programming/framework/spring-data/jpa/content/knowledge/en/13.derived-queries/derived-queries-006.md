@@ -1,4 +1,4 @@
-# String Searching with Like, Containing, StartingWith, and EndingWith
+# String matching with Like, Containing, StartingWith, and EndingWith
 
 ## 1. String queries in Spring Data JPA
 

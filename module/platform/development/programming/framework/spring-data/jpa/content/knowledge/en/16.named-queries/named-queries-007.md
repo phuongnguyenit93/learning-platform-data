@@ -1,4 +1,4 @@
-# Using @Meta to Add Query Comments When Supported
+# Using @Meta to attach query comments where supported
 
 ## 1. Purpose of query comments
 

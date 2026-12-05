@@ -1,3 +1,3 @@
-menuLevel1: Cuộn và luồng
-menuLevel2: Đọc kết quả bằng Stream<T> trong phạm vi giao dịch
+menuLevel1: Scrolling and Streaming
+menuLevel2: Consuming Stream<T> results within a transaction
 status: TRANSLATE

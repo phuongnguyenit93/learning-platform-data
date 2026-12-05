@@ -1,4 +1,4 @@
-# deleteAllInBatch, deleteAllByIdInBatch, and PersistenceContext State in Spring Data JPA
+# deleteAllInBatch, deleteAllByIdInBatch, and PersistenceContext state
 
 Spring Data JPA provides entity-by-entity delete methods as well as **bulk delete** methods to remove multiple rows in a single query operation. The two methods `deleteAllInBatch()` and `deleteAllByIdInBatch(Iterable<ID>)` can reduce entity reads and statement counts compared to loading each entity and calling remove. However, bulk delete runs directly against the database, bypasses many JPA lifecycle mechanisms, and does not automatically synchronize an open PersistenceContext.
 

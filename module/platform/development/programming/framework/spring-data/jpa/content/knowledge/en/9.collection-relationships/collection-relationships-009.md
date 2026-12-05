@@ -1,4 +1,4 @@
-# Distinguishing orphanRemoval, CascadeType.REMOVE, and Database ON DELETE
+# orphanRemoval vs CascadeType.REMOVE vs database ON DELETE
 
 ## 1. Three Deletion Mechanisms for Entity Relationships
 

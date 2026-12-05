@@ -1,4 +1,4 @@
-# Avoiding Full Table Scans, Over-Selecting Columns, and Unnecessary Counts
+# Avoiding full table scans, over-fetching columns, and unnecessary counts
 
 ## 1. Objectives
 

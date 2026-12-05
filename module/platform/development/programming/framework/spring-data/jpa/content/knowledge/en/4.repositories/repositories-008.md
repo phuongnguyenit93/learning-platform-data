@@ -1,4 +1,4 @@
-# Distinguishing Inherited CRUD Methods from Declared Query Methods in Spring Data JPA
+# Inherited CRUD methods vs custom-declared query methods
 
 Spring Data JPA enables data operations through repository interfaces. When extending JpaRepository, a repository receives built-in CRUD methods such as save, findById, findAll, and deleteById. When business-specific queries are needed, we declare additional methods on the interface, such as findByAuthorIgnoreCase or a method annotated with @Query.
 

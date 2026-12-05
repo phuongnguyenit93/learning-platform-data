@@ -1,4 +1,4 @@
-# Entity Callbacks with @PrePersist, @PreUpdate, @PostLoad, and Related Hooks
+# Entity callbacks: @PrePersist, @PreUpdate, @PostLoad, and lifecycle hooks
 
 ## 1. Objective
 

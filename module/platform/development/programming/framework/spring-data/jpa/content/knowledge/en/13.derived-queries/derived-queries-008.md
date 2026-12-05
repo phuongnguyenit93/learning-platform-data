@@ -1,4 +1,4 @@
-# Combining `And`, `Or`, and Limitations of Grouped Conditions in Spring Data JPA
+# Combining And, Or, and grouping limitations
 
 When writing **derived query methods**, Spring Data JPA lets you join multiple conditions using `And` and `Or`. A common pitfall is that method names **do not have parentheses syntax to explicitly choose how conditions are grouped**. Therefore, you must understand the exact condition tree Spring Data builds, especially when a business requirement contains both “and” and “or”.
 

@@ -1,4 +1,4 @@
-# Distinguishing Between an Entity and a Value Object
+# Distinguishing Entities from value objects
 
 ## Objectives
 

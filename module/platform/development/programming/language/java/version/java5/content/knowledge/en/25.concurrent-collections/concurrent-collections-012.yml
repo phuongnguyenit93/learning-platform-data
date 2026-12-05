@@ -1,3 +1,3 @@
-menuLevel1: Collection đồng thời
-menuLevel2: Chọn collection theo tỷ lệ đọc ghi và yêu cầu thứ tự
-status: ''
+menuLevel1: Concurrent Collections
+menuLevel2: Selecting Concurrent Collections by Read/Write Ratio and Ordering
+status: TRANSLATE

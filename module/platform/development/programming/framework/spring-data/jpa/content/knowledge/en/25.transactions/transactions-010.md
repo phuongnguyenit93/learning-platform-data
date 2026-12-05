@@ -1,4 +1,4 @@
-# UnexpectedRollbackException and Handling rollback-only
+# UnexpectedRollbackException and rollback-only handling
 
 In Spring Data JPA, `UnexpectedRollbackException` typically appears at the end of a transaction when the transaction has been marked `rollback-only`, yet the outer calling flow still proceeds to the commit step. Spring cannot commit a transaction marked for rollback, so it performs a rollback and notifies the caller with this exception.
 

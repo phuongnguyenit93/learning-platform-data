@@ -1,4 +1,4 @@
-# When Multiple DataSources Are Needed in One Application
+# When an application needs multiple DataSources
 
 ## 1. What is a DataSource and when do you need more than one?
 

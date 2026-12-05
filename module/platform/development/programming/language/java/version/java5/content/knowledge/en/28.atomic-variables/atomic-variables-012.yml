@@ -1,3 +1,3 @@
-menuLevel1: Biến nguyên tử
-menuLevel2: Tác động của tranh chấp và vòng lặp thử lại lên hiệu năng
-status: ''
+menuLevel1: Atomic Variables
+menuLevel2: Performance Impact of High Contention and CAS Retry Loops
+status: TRANSLATE

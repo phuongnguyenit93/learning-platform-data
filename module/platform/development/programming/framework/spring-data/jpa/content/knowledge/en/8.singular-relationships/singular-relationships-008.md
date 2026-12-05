@@ -1,4 +1,4 @@
-# Choosing LAZY or EAGER for Singular Relationships
+# Choosing LAZY vs EAGER for single-valued associations
 
 In JPA, a singular relationship (to-one association) is a relationship in which one entity references at most one other entity. The two commonly used annotations are **@ManyToOne** and **@OneToOne**. When loading an entity, JPA must decide when the referenced entity's data will be loaded. That decision is controlled by the fetch type **LAZY** or **EAGER**.
 

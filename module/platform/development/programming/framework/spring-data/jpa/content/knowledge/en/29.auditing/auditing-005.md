@@ -1,4 +1,4 @@
-# Configuring AuditingEntityListener and a Shared Base Audit Class
+# Configuring AuditingEntityListener and shared base classes
 
 Spring Data JPA Auditing automatically records information about who created an Entity and when it was created, as well as who last modified it and when it was last modified. This mechanism is useful for business tables that need to track who created data, when it was created, and when the most recent update occurred.
 

@@ -1,4 +1,4 @@
-# Separating EntityManagerFactory, Persistence Unit, and TransactionManager in Spring Data JPA
+# Separating EntityManagerFactory, persistence units, and TransactionManager
 
 When an application needs to work with multiple data sources, simply declaring an extra `DataSource` is not enough. Each repository group must be bound to the right `EntityManagerFactory`, persistence unit, and `PlatformTransactionManager`. If misconfigured, a repository may hit the wrong database, an entity may not be managed by the intended persistence unit, or a transaction may fail to cover the intended operations.
 

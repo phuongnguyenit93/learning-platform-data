@@ -1,4 +1,4 @@
-# Value Expressions in @Query and the Spring Data JPA entityName Variable
+# SpEL value expressions in @Query and the entityName variable
 
 Spring Data JPA lets you use **SpEL (Spring Expression Language)** inside `@Query` to reference method parameters, access properties of input objects, and use special variables provided by Spring Data. One such variable is `#{#entityName}`, which allows a JPQL query in a generic repository to reference the exact entity managed by each concrete repository.
 

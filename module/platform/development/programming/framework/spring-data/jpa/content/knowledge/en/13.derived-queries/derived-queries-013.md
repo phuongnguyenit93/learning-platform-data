@@ -1,4 +1,4 @@
-# Reserved Method Names and Collisions with a Property Named id
+# Reserved method names and conflicts with an id property
 
 Spring Data JPA lets you generate queries from repository method names. However, several method names are reserved for CRUD operations inherited from `Repository`, `CrudRepository`, or `JpaRepository`. These methods always operate on the entity's primary key, even when the entity has another property named `id`.
 

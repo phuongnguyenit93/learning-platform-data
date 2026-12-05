@@ -1,3 +1,3 @@
-menuLevel1: Repository tùy biến
-menuLevel2: Phối hợp JPA với JDBC cho thao tác đặc thù trong cùng giao dịch
-status: ''
+menuLevel1: Custom Repositories
+menuLevel2: Combining JPA and JDBC in the same transaction
+status: TRANSLATE

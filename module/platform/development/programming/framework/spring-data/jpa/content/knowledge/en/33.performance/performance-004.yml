@@ -1,3 +1,3 @@
-menuLevel1: Hiệu năng
-menuLevel2: Tránh đọc toàn bảng, chọn thừa cột và đếm không cần thiết
+menuLevel1: Performance Tuning
+menuLevel2: Avoiding full table scans, over-fetching columns, and unnecessary counts
 status: TRANSLATE

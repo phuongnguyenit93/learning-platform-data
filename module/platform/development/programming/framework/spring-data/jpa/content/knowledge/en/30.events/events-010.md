@@ -1,4 +1,4 @@
-# Designing Idempotent Event Handlers in Spring Data JPA
+# Designing idempotent event listeners
 
 ## 1. The problem: an event can be delivered multiple times
 

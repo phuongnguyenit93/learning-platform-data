@@ -1,4 +1,4 @@
-# @Entity, @Table, and the Relationship Between Entity Name and Table Name
+# @Entity, @Table, and mapping entity names to table names
 
 In JPA, **the Entity name and the database table name are two different identifiers**. The entity name is used in JPQL and JPA APIs; the table name specifies the physical table mapped in the database. A Java class can keep the name `PurchaseOrder`, be declared with the entity name `OrderRecord`, and simultaneously map to the `purchase_orders` table.
 

@@ -1,10 +1,10 @@
 menu:
 - slug: algorithm-analysis-overview
-  title: Tổng quan
+  title: Overview
   childs:
   - slug: algorithm-analysis-overview-001
-    title: Phân tích thuật toán là gì và những câu hỏi cần trả lời
-    status: ''
+    title: What algorithm analysis is and the questions it answers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -12,8 +12,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: algorithm-analysis-overview-002
-    title: Phân biệt tính đúng, khả năng giải và hiệu quả thực hiện
-    status: ''
+    title: Distinguishing correctness, solvability, and execution efficiency
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -21,8 +21,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: algorithm-analysis-overview-003
-    title: Thuật toán, cách cài đặt và chương trình chạy trên máy thực
-    status: ''
+    title: Algorithms, implementations, and programs running on real hardware
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -30,8 +30,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: algorithm-analysis-overview-004
-    title: Tài nguyên thời gian, bộ nhớ, truyền dữ liệu và số phép toán
-    status: ''
+    title: 'Resources: time, memory, data movement, and operation counts'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -39,8 +39,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: algorithm-analysis-overview-005
-    title: Từ mô tả bài toán đến tham số đầu vào và mô hình chi phí
-    status: ''
+    title: From problem specification to input parameters and cost models
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -48,8 +48,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: algorithm-analysis-overview-006
-    title: Phân biệt chi phí của một thuật toán với độ khó của bài toán
-    status: ''
+    title: Distinguishing algorithm cost from problem difficulty
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -57,8 +57,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: algorithm-analysis-overview-007
-    title: Vì sao cùng một kết quả có thể đạt được với chi phí rất khác nhau
-    status: ''
+    title: Why the same result can be achieved with vastly different costs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -66,8 +66,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: algorithm-analysis-overview-008
-    title: Vai trò của giả định, chứng minh và đo lường thực nghiệm
-    status: ''
+    title: Role of assumptions, proofs, and empirical measurement
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -75,8 +75,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: algorithm-analysis-overview-009
-    title: 'Bản đồ thuật ngữ: cận trên, cận dưới, tiệm cận, kỳ vọng và khấu hao'
-    status: ''
+    title: 'Terminology map: upper bound, lower bound, asymptotic, expected, and amortized'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -84,8 +84,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: algorithm-analysis-overview-010
-    title: Lộ trình học và quan hệ với toán, cấu trúc dữ liệu và thiết kế thuật toán
-    status: ''
+    title: Learning path and connections to mathematics, data structures, and algorithm design
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -93,11 +93,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: specifications-and-correctness
-  title: Đặc tả và tính đúng
+  title: Specification and Correctness
   childs:
   - slug: specifications-and-correctness-001
-    title: Đặc tả đầu vào, đầu ra và điều kiện hợp lệ
-    status: ''
+    title: Specifying inputs, outputs, and validity conditions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -105,8 +105,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: specifications-and-correctness-002
-    title: Tiền điều kiện, hậu điều kiện và quan hệ giữa chúng
-    status: ''
+    title: Preconditions, postconditions, and the relationship between them
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -114,8 +114,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: specifications-and-correctness-003
-    title: Tính đúng bộ phận và tính đúng toàn phần
-    status: ''
+    title: Partial correctness and total correctness
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -123,8 +123,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: specifications-and-correctness-004
-    title: 'Bất biến vòng lặp: khởi tạo, duy trì và kết thúc'
-    status: ''
+    title: 'Loop invariants: initialization, maintenance, and termination'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -132,8 +132,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: specifications-and-correctness-005
-    title: Hàm biến thiên và chứng minh vòng lặp dừng
-    status: ''
+    title: Variant functions and proving loop termination
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -141,8 +141,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: specifications-and-correctness-006
-    title: Quy nạp để chứng minh tính đúng của thuật toán đệ quy
-    status: ''
+    title: Induction for proving correctness of recursive algorithms
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -150,8 +150,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: specifications-and-correctness-007
-    title: Điều kiện cơ sở và tiến triển về bài toán nhỏ hơn
-    status: ''
+    title: Base cases and progress toward smaller subproblems
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -159,8 +159,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: specifications-and-correctness-008
-    title: Chứng minh bằng trao đổi trong thuật toán tham lam
-    status: ''
+    title: Exchange arguments in greedy algorithms
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -168,8 +168,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: specifications-and-correctness-009
-    title: Quan hệ tối ưu con và lập luận cho quy hoạch động
-    status: ''
+    title: Optimal substructure and reasoning for dynamic programming
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -177,8 +177,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: specifications-and-correctness-010
-    title: Vai trò của phản ví dụ khi kiểm tra một lập luận
-    status: ''
+    title: Role of counterexamples when testing an argument
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -186,8 +186,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: specifications-and-correctness-011
-    title: Vì sao kiểm thử hữu hạn không thay thế được chứng minh tổng quát
-    status: ''
+    title: Why finite testing cannot replace a general proof
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -195,11 +195,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: cost-model
-  title: Mô hình tính chi phí
+  title: Cost Models
   childs:
   - slug: cost-model-001
-    title: Chọn phép toán cơ bản và đơn vị đo chi phí
-    status: ''
+    title: Choosing primitive operations and cost units
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -207,8 +207,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: cost-model-002
-    title: Mô hình máy truy cập ngẫu nhiên (RAM) và giả định về bộ nhớ
-    status: ''
+    title: Random Access Machine (RAM) model and memory assumptions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -216,8 +216,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: cost-model-003
-    title: Mô hình word-RAM và giới hạn kích thước từ máy
-    status: ''
+    title: Word-RAM model and machine word size limits
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -225,8 +225,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: cost-model-004
-    title: Chi phí đơn vị và khi nào giả định hằng số không còn phù hợp
-    status: ''
+    title: Unit cost and when the constant-time assumption breaks down
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -234,8 +234,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: cost-model-005
-    title: Mô hình chỉ dựa trên phép so sánh
-    status: ''
+    title: Comparison-only models
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -243,8 +243,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: cost-model-006
-    title: Mô hình chi phí bit khi số nguyên có độ dài thay đổi
-    status: ''
+    title: Bit-cost model when integers have variable length
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -252,8 +252,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: cost-model-007
-    title: Đọc đầu vào, ghi đầu ra và chi phí không thể bỏ qua
-    status: ''
+    title: Reading input, writing output, and non-negligible I/O costs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -261,8 +261,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: cost-model-008
-    title: Chi phí cấp phát, sao chép, băm và so sánh đối tượng
-    status: ''
+    title: Costs of allocating, copying, hashing, and comparing objects
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -270,8 +270,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: cost-model-009
-    title: Chi phí gọi hàm thư viện phụ thuộc dữ liệu và cách cài đặt
-    status: ''
+    title: Library call costs depending on data and implementation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -279,8 +279,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: cost-model-010
-    title: Phân biệt số phép toán lý thuyết với thời gian đồng hồ
-    status: ''
+    title: Distinguishing theoretical operation counts from wall-clock time
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -288,8 +288,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: cost-model-011
-    title: Chi phí tiền xử lý, một truy vấn và cả chuỗi truy vấn
-    status: ''
+    title: Preprocessing cost, single-query cost, and query-sequence cost
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -297,8 +297,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: cost-model-012
-    title: Chọn mô hình theo mục tiêu phân tích và công bố rõ giả định
-    status: ''
+    title: Choosing a model for the analysis goal and stating assumptions explicitly
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -306,11 +306,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: size-and-encoding
-  title: Quy mô và mã hóa
+  title: Input Size and Encoding
   childs:
   - slug: size-and-encoding-001
-    title: Xác định kích thước đầu vào từ cách biểu diễn
-    status: ''
+    title: Determining input size from its representation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -318,8 +318,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: size-and-encoding-002
-    title: Độ lớn giá trị khác với số bit dùng để mã hóa giá trị
-    status: ''
+    title: Numeric magnitude versus the number of bits used to encode a value
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -327,8 +327,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: size-and-encoding-003
-    title: Các tham số n, m, k và lý do không luôn gộp thành một biến
-    status: ''
+    title: Parameters n, m, and k and why they cannot always be collapsed into one variable
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -336,8 +336,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: size-and-encoding-004
-    title: Kích thước mảng, độ dài chuỗi và độ dài của mỗi phần tử
-    status: ''
+    title: Array size, string length, and individual element length
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -345,8 +345,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: size-and-encoding-005
-    title: Đồ thị theo số đỉnh, số cạnh và độ dài trọng số
-    status: ''
+    title: Graphs parameterized by vertex count, edge count, and weight bit-length
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -354,8 +354,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: size-and-encoding-006
-    title: Miền giá trị, bảng chữ cái và miền khóa của bài toán
-    status: ''
+    title: Value domain, alphabet, and key domain of a problem
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -363,8 +363,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: size-and-encoding-007
-    title: Mã nhị phân, mã một ngôi và ảnh hưởng đến phân loại đa thức
-    status: ''
+    title: Binary encoding, unary encoding, and effects on polynomial classification
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -372,8 +372,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: size-and-encoding-008
-    title: Chi phí theo đầu vào nén và theo dữ liệu sau giải nén
-    status: ''
+    title: Cost relative to compressed input versus decompressed data
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -381,8 +381,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: size-and-encoding-009
-    title: Kích thước đầu ra và giới hạn khi phải liệt kê nhiều kết quả
-    status: ''
+    title: Output size and limits when enumerating many results
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -390,8 +390,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: size-and-encoding-010
-    title: Phân biệt tham số cố định, tham số thay đổi và dữ liệu nghiệp vụ
-    status: ''
+    title: Distinguishing fixed parameters, varying parameters, and domain data
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -399,8 +399,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: size-and-encoding-011
-    title: Chuẩn hóa cách ký hiệu trước khi so sánh hai thuật toán
-    status: ''
+    title: Standardizing notation before comparing two algorithms
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -408,11 +408,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: mathematical-tools
-  title: Công cụ toán
+  title: Mathematical Tools
   childs:
   - slug: mathematical-tools-001
-    title: Lũy thừa, logarit và các quy tắc biến đổi cần dùng
-    status: ''
+    title: Exponents, logarithms, and essential transformation rules
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -420,8 +420,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-tools-002
-    title: Đổi cơ số logarit và điều kiện để bỏ hằng số
-    status: ''
+    title: Change of logarithm base and conditions for dropping constants
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -429,8 +429,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-tools-003
-    title: Hàm sàn, hàm trần và xử lý số phần tử không chia hết
-    status: ''
+    title: Floor and ceiling functions and handling non-divisible counts
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -438,8 +438,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-tools-004
-    title: Tổng cấp số cộng và tổng cấp số nhân
-    status: ''
+    title: Arithmetic series and geometric series
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -447,8 +447,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-tools-005
-    title: Tổng điều hòa và xấp xỉ bằng logarit
-    status: ''
+    title: Harmonic series and logarithmic approximations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -456,8 +456,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-tools-006
-    title: Tổng của i, i² và các lũy thừa cố định
-    status: ''
+    title: Sums of i, i^2, and fixed powers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -465,8 +465,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-tools-007
-    title: Tổng có trọng số như i·2ⁱ hoặc i/2ⁱ
-    status: ''
+    title: Weighted sums such as i * 2^i or i / 2^i
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -474,8 +474,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-tools-008
-    title: Giai thừa, hệ số nhị thức và xấp xỉ Stirling
-    status: ''
+    title: Factorials, binomial coefficients, and Stirling's approximation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -483,8 +483,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-tools-009
-    title: Đánh giá tổng bằng chặn trên, chặn dưới và tích phân
-    status: ''
+    title: Bounding sums using upper bounds, lower bounds, and integrals
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -492,8 +492,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-tools-010
-    title: Đổi thứ tự lấy tổng và đếm cùng một tập theo hai cách
-    status: ''
+    title: Swapping summation order and double counting
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -501,8 +501,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-tools-011
-    title: Quy nạp thường, quy nạp mạnh và chọn giả thuyết đủ mạnh
-    status: ''
+    title: Ordinary induction, strong induction, and strengthening the inductive hypothesis
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -510,8 +510,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-tools-012
-    title: Bất đẳng thức cơ bản và điều kiện áp dụng
-    status: ''
+    title: Fundamental inequalities and their applicability conditions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -519,8 +519,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: mathematical-tools-013
-    title: Dãy tăng trưởng, giới hạn và các phép so sánh tỉ số
-    status: ''
+    title: Growth sequences, limits, and ratio comparisons
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -528,11 +528,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: asymptotic-notation
-  title: Ký hiệu tiệm cận
+  title: Asymptotic Notation
   childs:
   - slug: asymptotic-notation-001
-    title: Định nghĩa O bằng hằng số và ngưỡng đủ lớn
-    status: ''
+    title: Definition of O using constants and a sufficiently large threshold
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -540,8 +540,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: asymptotic-notation-002
-    title: Định nghĩa Ω và ý nghĩa của một cận dưới cho hàm chi phí
-    status: ''
+    title: Definition of Ω and the meaning of a lower bound on a cost function
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -549,8 +549,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: asymptotic-notation-003
-    title: Định nghĩa Θ và điều kiện có cận chặt
-    status: ''
+    title: Definition of Θ and conditions for a tight bound
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -558,8 +558,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: asymptotic-notation-004
-    title: Ký hiệu o, ω và tăng trưởng nhỏ hơn hoặc lớn hơn nghiêm ngặt
-    status: ''
+    title: Little-o, little-ω, and strictly smaller or larger growth
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -567,8 +567,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: asymptotic-notation-005
-    title: Chứng minh trực tiếp từ định nghĩa tiệm cận
-    status: ''
+    title: Direct proofs from asymptotic definitions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -576,8 +576,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: asymptotic-notation-006
-    title: Tính bắc cầu, tính đối xứng của Θ và quan hệ giữa các ký hiệu
-    status: ''
+    title: Transitivity, symmetry of Θ, and relationships among notations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -585,8 +585,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: asymptotic-notation-007
-    title: Cộng, nhân và lấy cực đại các hàm không âm
-    status: ''
+    title: Adding, multiplying, and taking the maximum of non-negative functions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -594,8 +594,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: asymptotic-notation-008
-    title: Bỏ hằng số và số hạng bậc thấp trong đúng điều kiện
-    status: ''
+    title: Dropping constants and lower-order terms under valid conditions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -603,8 +603,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: asymptotic-notation-009
-    title: Ký hiệu tiệm cận với nhiều tham số
-    status: ''
+    title: Asymptotic notation with multiple parameters
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -612,8 +612,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: asymptotic-notation-010
-    title: Cận đồng đều khi nhiều tham số cùng thay đổi
-    status: ''
+    title: Uniform bounds when multiple parameters vary together
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -621,8 +621,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: asymptotic-notation-011
-    title: Ý nghĩa của các biểu thức có O trong số mũ
-    status: ''
+    title: Meaning of expressions with O in the exponent
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -630,8 +630,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: asymptotic-notation-012
-    title: Ký hiệu Õ và O* cùng những thừa số bị ẩn
-    status: ''
+    title: O-tilde and O* notations and their hidden factors
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -639,8 +639,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: asymptotic-notation-013
-    title: Vì sao Big O không đồng nghĩa với trường hợp xấu nhất
-    status: ''
+    title: Why Big-O does not mean worst-case
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -648,8 +648,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: asymptotic-notation-014
-    title: Vì sao Big Ω không đồng nghĩa với trường hợp tốt nhất
-    status: ''
+    title: Why Big-Ω does not mean best-case
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -657,8 +657,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: asymptotic-notation-015
-    title: Cận trên đúng nhưng lỏng và cách tìm cận Θ
-    status: ''
+    title: Valid but loose upper bounds and finding tight Θ bounds
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -666,11 +666,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: growth-rates
-  title: Tốc độ tăng trưởng
+  title: Growth Rates
   childs:
   - slug: growth-rates-001
-    title: So sánh hằng số, logarit, tuyến tính và tuyến tính nhân logarit
-    status: ''
+    title: Comparing constant, logarithmic, linear, and linearithmic growth
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -678,8 +678,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: growth-rates-002
-    title: Đa thức, siêu đa thức, hàm mũ và giai thừa
-    status: ''
+    title: Polynomial, superpolynomial, exponential, and factorial growth
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -687,8 +687,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: growth-rates-003
-    title: So sánh lũy thừa logarit với lũy thừa của n
-    status: ''
+    title: Comparing polylogarithmic powers with powers of n
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -696,8 +696,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: growth-rates-004
-    title: So sánh n^log n, 2^n và n!
-    status: ''
+    title: Comparing n^(log n), 2^n, and n!
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -705,8 +705,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: growth-rates-005
-    title: Logarit lặp và hàm nghịch đảo Ackermann ở mức định hướng
-    status: ''
+    title: Iterated logarithm and inverse Ackermann function at a conceptual level
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -714,8 +714,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: growth-rates-006
-    title: Dùng giới hạn tỉ số để xác định quan hệ tăng trưởng
-    status: ''
+    title: Using limit ratios to determine growth relationships
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -723,8 +723,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: growth-rates-007
-    title: Các hàm không so sánh được theo một thứ tự tiệm cận duy nhất
-    status: ''
+    title: Functions incomparable under a single asymptotic ordering
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -732,8 +732,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: growth-rates-008
-    title: Cơ số logarit là hằng số nhưng cơ số hàm mũ có thể quyết định khác biệt lớn
-    status: ''
+    title: Logarithm base is a constant factor, while exponential base creates huge differences
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -741,8 +741,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: growth-rates-009
-    title: Điểm giao chi phí và vai trò của hằng số ở quy mô thực tế
-    status: ''
+    title: Crossover points and the role of constants at practical scales
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -750,8 +750,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: growth-rates-010
-    title: Khả năng mở rộng khi kích thước đầu vào tăng gấp đôi hoặc gấp mười
-    status: ''
+    title: Scalability when input size doubles or increases tenfold
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -759,11 +759,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: guarantee-types
-  title: Các loại bảo đảm
+  title: Types of Guarantees
   childs:
   - slug: guarantee-types-001
-    title: Hàm chi phí trên từng đầu vào và trên một kích thước cố định
-    status: ''
+    title: Cost function per input versus over a fixed input size
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -771,8 +771,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: guarantee-types-002
-    title: Trường hợp tốt nhất, xấu nhất và trung bình
-    status: ''
+    title: Best-case, worst-case, and average-case analysis
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -780,8 +780,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: guarantee-types-003
-    title: Trường hợp trung bình cần một phân bố đầu vào cụ thể
-    status: ''
+    title: Average-case requires a specific input distribution
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -789,8 +789,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: guarantee-types-004
-    title: Kỳ vọng theo ngẫu nhiên nội tại với một đầu vào đã cố định
-    status: ''
+    title: Expectation over internal randomness for a fixed input
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -798,8 +798,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: guarantee-types-005
-    title: Phân biệt trung bình theo đầu vào với kỳ vọng theo lựa chọn ngẫu nhiên
-    status: ''
+    title: Distinguishing input-averaged analysis from randomized expectation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -807,8 +807,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: guarantee-types-006
-    title: Chi phí khấu hao trên cả chuỗi thao tác
-    status: ''
+    title: Amortized cost over a sequence of operations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -816,8 +816,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: guarantee-types-007
-    title: Bảo đảm cho một thao tác và bảo đảm cho toàn bộ quá trình
-    status: ''
+    title: Per-operation guarantees versus whole-process guarantees
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -825,8 +825,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: guarantee-types-008
-    title: Cận kỳ vọng khác với cận có xác suất cao
-    status: ''
+    title: Expected bounds versus high-probability bounds
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -834,8 +834,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: guarantee-types-009
-    title: Phân tích nhạy theo đầu ra, đặc điểm dữ liệu và tham số
-    status: ''
+    title: Output-sensitive, data-characteristic, and parameterized analysis
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -843,8 +843,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: guarantee-types-010
-    title: Phân tích làm trơn với nhiễu nhỏ trên dữ liệu
-    status: ''
+    title: Smoothed analysis under small input perturbations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -852,8 +852,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: guarantee-types-011
-    title: Nêu đúng nguồn ngẫu nhiên, miền lượng hóa và phạm vi bảo đảm
-    status: ''
+    title: Specifying the source of randomness, quantification domain, and guarantee scope
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -861,8 +861,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: guarantee-types-012
-    title: Những kết luận không thể suy ra chỉ từ một giá trị trung bình
-    status: ''
+    title: Conclusions that cannot be drawn from a single average value
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -870,11 +870,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: loops
-  title: Vòng lặp
+  title: Loops
   childs:
   - slug: loops-001
-    title: Đếm số lần thực hiện từ phạm vi chỉ số
-    status: ''
+    title: Counting iterations from index ranges
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -882,8 +882,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: loops-002
-    title: Vòng lặp nối tiếp và quy tắc cộng chi phí
-    status: ''
+    title: Sequential loops and the addition rule for costs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -891,8 +891,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: loops-003
-    title: Vòng lặp lồng nhau với số lần lặp độc lập
-    status: ''
+    title: Nested loops with independent iteration counts
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -900,8 +900,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: loops-004
-    title: Vòng lặp tam giác và các cận phụ thuộc chỉ số ngoài
-    status: ''
+    title: Triangular loops and bounds dependent on outer indices
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -909,8 +909,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: loops-005
-    title: Chỉ số tăng theo cộng, nhân hoặc lũy thừa
-    status: ''
+    title: Indices advancing additively, multiplicatively, or by exponentiation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -918,8 +918,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: loops-006
-    title: Vòng lặp chia đôi và số bước theo logarit
-    status: ''
+    title: Halving loops and logarithmic step counts
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -927,8 +927,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: loops-007
-    title: Tổng điều hòa từ các bước nhảy phụ thuộc chỉ số
-    status: ''
+    title: Harmonic sums from index-dependent step sizes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -936,8 +936,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: loops-008
-    title: Vòng lặp có break, return và nhánh điều kiện
-    status: ''
+    title: Loops with break, return, and conditional branches
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -945,8 +945,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: loops-009
-    title: Nhánh loại trừ nhau khác với các khối cùng được thực hiện
-    status: ''
+    title: Mutually exclusive branches versus blocks executed together
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -954,8 +954,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: loops-010
-    title: Con trỏ không quay lại và cách đếm tổng số lần tiến
-    status: ''
+    title: Non-backtracking pointers and counting total advances
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -963,8 +963,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: loops-011
-    title: Hai con trỏ, cửa sổ trượt và các vòng while lồng nhau
-    status: ''
+    title: Two pointers, sliding windows, and nested while loops
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -972,8 +972,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: loops-012
-    title: Phần tử vào–ra cấu trúc hữu hạn lần và chi phí tổng
-    status: ''
+    title: Elements entering and leaving a structure finitely many times and total cost
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -981,8 +981,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: loops-013
-    title: Chi phí trong thân vòng lặp không phải lúc nào cũng hằng số
-    status: ''
+    title: Loop body cost is not always constant
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -990,8 +990,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: loops-014
-    title: Vòng lặp lặp đến hội tụ và điều kiện dừng phụ thuộc dữ liệu
-    status: ''
+    title: Convergence loops and data-dependent stopping conditions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -999,8 +999,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: loops-015
-    title: Lỗi kết luận bậc hai chỉ vì nhìn thấy hai vòng lặp lồng nhau
-    status: ''
+    title: The mistake of assuming quadratic cost merely from seeing two nested loops
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1008,11 +1008,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: space-and-allocation
-  title: Không gian và cấp phát
+  title: Space and Allocation
   childs:
   - slug: space-and-allocation-001
-    title: Không gian đầu vào, đầu ra và không gian phụ trợ
-    status: ''
+    title: Input space, output space, and auxiliary space
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1020,8 +1020,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: space-and-allocation-002
-    title: Không gian cực đại đang dùng khác với tổng lượng bộ nhớ đã cấp phát
-    status: ''
+    title: Peak live memory versus total bytes allocated
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1029,8 +1029,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: space-and-allocation-003
-    title: Biến cục bộ, cấu trúc phụ và bộ đệm tạm
-    status: ''
+    title: Local variables, auxiliary structures, and temporary buffers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1038,8 +1038,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: space-and-allocation-004
-    title: Ngăn xếp lời gọi và độ sâu đệ quy cực đại
-    status: ''
+    title: Call stack and maximum recursion depth
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1047,8 +1047,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: space-and-allocation-005
-    title: Số lời gọi đệ quy khác với số khung ngăn xếp cùng tồn tại
-    status: ''
+    title: Recursive call count versus simultaneously active stack frames
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1056,8 +1056,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: space-and-allocation-006
-    title: Cây đệ quy và thứ tự thực hiện ảnh hưởng đến đỉnh sử dụng bộ nhớ
-    status: ''
+    title: Recursion trees and evaluation order affecting peak memory usage
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1065,8 +1065,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: space-and-allocation-007
-    title: Chia sẻ dữ liệu, lát cắt và sao chép mảng con
-    status: ''
+    title: Data sharing, slices, and subarray copying
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1074,8 +1074,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: space-and-allocation-008
-    title: Truyền tham chiếu không có nghĩa mọi thao tác đều không sao chép
-    status: ''
+    title: Pass-by-reference does not mean all operations avoid copying
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1083,8 +1083,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: space-and-allocation-009
-    title: Thuật toán tại chỗ và quy ước cho bộ nhớ ngăn xếp
-    status: ''
+    title: In-place algorithms and conventions for stack space
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1092,8 +1092,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: space-and-allocation-010
-    title: Đệ quy đuôi và điều kiện để thực sự giảm bộ nhớ
-    status: ''
+    title: Tail recursion and conditions for actual memory reduction
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1101,8 +1101,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: space-and-allocation-011
-    title: Bộ nhớ đệm kết quả, vòng đời đối tượng và khả năng thu hồi
-    status: ''
+    title: Memoized caches, object lifetimes, and reclaimability
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1110,8 +1110,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: space-and-allocation-012
-    title: Đánh đổi thời gian–không gian qua tiền xử lý và lưu thông tin phụ
-    status: ''
+    title: Time-space tradeoffs via preprocessing and storing auxiliary metadata
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1119,8 +1119,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: space-and-allocation-013
-    title: Chi phí biểu diễn một phần tử khi kích thước giá trị không cố định
-    status: ''
+    title: Element representation cost when value sizes are not fixed
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1128,11 +1128,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: recurrence-and-recursion
-  title: Đệ quy và truy hồi
+  title: Recursion and Recurrences
   childs:
   - slug: recurrence-and-recursion-001
-    title: Mô hình hóa một lời gọi bằng kích thước bài toán hiện tại
-    status: ''
+    title: Modeling a call by current problem size
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1140,8 +1140,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: recurrence-and-recursion-002
-    title: Số bài toán con, kích thước bài toán con và chi phí ngoài đệ quy
-    status: ''
+    title: Subproblem count, subproblem sizes, and non-recursive work
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1149,8 +1149,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: recurrence-and-recursion-003
-    title: Điều kiện cơ sở và ảnh hưởng đến nghiệm truy hồi
-    status: ''
+    title: Base cases and their impact on recurrence solutions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1158,8 +1158,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: recurrence-and-recursion-004
-    title: Truy hồi giảm một đơn vị và giảm theo hệ số
-    status: ''
+    title: Recurrences reducing by a constant versus by a factor
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1167,8 +1167,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: recurrence-and-recursion-005
-    title: Một nhánh đệ quy khác với nhiều nhánh cùng được thực hiện
-    status: ''
+    title: Single recursive branch versus multiple active branches
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1176,8 +1176,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: recurrence-and-recursion-006
-    title: Truy hồi cho nhánh xấu nhất và nhánh được chọn theo điều kiện
-    status: ''
+    title: Recurrences for worst-case branches versus conditionally chosen branches
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1185,8 +1185,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: recurrence-and-recursion-007
-    title: Truy hồi phụ thuộc nhiều tham số
-    status: ''
+    title: Recurrences depending on multiple parameters
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1194,8 +1194,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: recurrence-and-recursion-008
-    title: Xử lý n lẻ, hàm sàn và hàm trần
-    status: ''
+    title: Handling odd n, floor functions, and ceiling functions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1203,8 +1203,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: recurrence-and-recursion-009
-    title: Chi phí sao chép và tạo dữ liệu con trong mỗi lời gọi
-    status: ''
+    title: Cost of copying and constructing subproblem inputs in each call
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1212,8 +1212,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: recurrence-and-recursion-010
-    title: Phân biệt truy hồi bằng nhau với bất đẳng thức truy hồi
-    status: ''
+    title: Distinguishing recurrence equalities from recurrence inequalities
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1221,8 +1221,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: recurrence-and-recursion-011
-    title: Nhận biết bài toán con trùng lặp trước khi cộng chi phí
-    status: ''
+    title: Identifying overlapping subproblems before summing costs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1230,8 +1230,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: recurrence-and-recursion-012
-    title: Kiểm tra tiến triển và tính dừng trước khi phân tích thời gian
-    status: ''
+    title: Verifying progress and termination before analyzing running time
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1239,11 +1239,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: solving-recurrences
-  title: Giải truy hồi
+  title: Solving Recurrences
   childs:
   - slug: solving-recurrences-001
-    title: Khai triển liên tiếp và xác định số mức
-    status: ''
+    title: Repeated expansion and determining the number of levels
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1251,8 +1251,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: solving-recurrences-002
-    title: Đổi biến để đưa truy hồi về dạng dễ phân tích
-    status: ''
+    title: Change of variables to transform recurrences into tractable forms
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1260,8 +1260,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: solving-recurrences-003
-    title: 'Cây đệ quy: chi phí tại nút, tại mức và toàn cây'
-    status: ''
+    title: 'Recursion trees: per-node, per-level, and total cost'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1269,8 +1269,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: solving-recurrences-004
-    title: Độ cao cây, số lá và vai trò của điều kiện cơ sở
-    status: ''
+    title: Tree height, leaf count, and the role of base cases
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1278,8 +1278,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: solving-recurrences-005
-    title: Tổng chi phí khi các mức bằng nhau, tăng dần hoặc giảm dần
-    status: ''
+    title: Total cost when level costs are equal, increasing, or decreasing
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1287,8 +1287,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: solving-recurrences-006
-    title: Cây đệ quy không cân bằng và các đường đi có độ sâu khác nhau
-    status: ''
+    title: Unbalanced recursion trees and paths of varying depths
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1296,8 +1296,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: solving-recurrences-007
-    title: Phương pháp thế và chứng minh cận trên bằng quy nạp
-    status: ''
+    title: Substitution method and proving upper bounds by induction
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1305,8 +1305,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: solving-recurrences-008
-    title: Chứng minh cận dưới và ghép thành cận Θ
-    status: ''
+    title: Proving lower bounds and combining into Θ bounds
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1314,8 +1314,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: solving-recurrences-009
-    title: Chọn hằng số, ngưỡng cơ sở và giả thuyết quy nạp đủ mạnh
-    status: ''
+    title: Choosing constants, base thresholds, and strong enough inductive hypotheses
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1323,8 +1323,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: solving-recurrences-010
-    title: Thêm số hạng hiệu chỉnh để tránh phép thế không khép kín
-    status: ''
+    title: Subtracting lower-order terms to close an inductive substitution
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1332,8 +1332,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: solving-recurrences-011
-    title: Truy hồi tuyến tính hệ số hằng và phương trình đặc trưng
-    status: ''
+    title: Linear constant-coefficient recurrences and characteristic equations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1341,8 +1341,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: solving-recurrences-012
-    title: Nghiệm truy hồi Fibonacci và khác biệt giữa giá trị trả về với số lời gọi
-    status: ''
+    title: Fibonacci recurrence solution and return value versus call count
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1350,8 +1350,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: solving-recurrences-013
-    title: Kiểm tra nghiệm bằng thay ngược và đối chiếu các giá trị nhỏ
-    status: ''
+    title: Verifying solutions by back-substitution and checking small values
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1359,8 +1359,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: solving-recurrences-014
-    title: Giới hạn của suy đoán nghiệm từ một vài số liệu
-    status: ''
+    title: Limits of guessing a closed form from a few data points
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1368,11 +1368,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: master-theorem-extensions
-  title: Master và mở rộng
+  title: Master Theorem and Extensions
   childs:
   - slug: master-theorem-extensions-001
-    title: Dạng T(n)=aT(n/b)+f(n) và các giả định của định lý Master
-    status: ''
+    title: Form T(n) = aT(n/b) + f(n) and assumptions of the Master Theorem
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1380,8 +1380,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: master-theorem-extensions-002
-    title: So sánh f(n) với n^(log_b a)
-    status: ''
+    title: Comparing f(n) against n^(log_b a)
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1389,8 +1389,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: master-theorem-extensions-003
-    title: Trường hợp chi phí ở lá chiếm ưu thế
-    status: ''
+    title: Leaf-dominated cost case
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1398,8 +1398,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: master-theorem-extensions-004
-    title: Trường hợp cân bằng giữa các mức của cây đệ quy
-    status: ''
+    title: Balanced cost across recursion tree levels
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1407,8 +1407,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: master-theorem-extensions-005
-    title: Trường hợp chi phí gần gốc chiếm ưu thế
-    status: ''
+    title: Root-dominated cost case
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1416,8 +1416,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: master-theorem-extensions-006
-    title: Khoảng cách đa thức và lý do không chỉ so sánh lớn hơn hoặc nhỏ hơn
-    status: ''
+    title: Polynomial gap and why simple inequality is not enough
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1425,8 +1425,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: master-theorem-extensions-007
-    title: Điều kiện chính quy trong trường hợp f(n) chiếm ưu thế
-    status: ''
+    title: Regularity condition in the root-dominated case
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1434,8 +1434,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: master-theorem-extensions-008
-    title: Thừa số logarit và các phiên bản mở rộng của Master
-    status: ''
+    title: Logarithmic factors and extended Master Theorem cases
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1443,8 +1443,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: master-theorem-extensions-009
-    title: Trường hợp biên dẫn đến log log n
-    status: ''
+    title: Boundary cases leading to log log n
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1452,8 +1452,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: master-theorem-extensions-010
-    title: Vì sao Master không áp dụng trực tiếp cho T(n−1) hoặc các nhánh không đều
-    status: ''
+    title: Why the Master Theorem does not apply directly to T(n-1) or unequal splits
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1461,8 +1461,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: master-theorem-extensions-011
-    title: Định lý Akra–Bazzi cho một số truy hồi chia không đều
-    status: ''
+    title: Akra-Bazzi theorem for unequal divide-and-conquer recurrences
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1470,8 +1470,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: master-theorem-extensions-012
-    title: Điều kiện áp dụng, số mũ cân bằng và thành phần tích phân của Akra–Bazzi
-    status: ''
+    title: Applicability conditions, balance exponent, and integral term in Akra-Bazzi
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1479,8 +1479,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: master-theorem-extensions-013
-    title: Chọn phương pháp giải thay vì ép mọi truy hồi vào một công thức
-    status: ''
+    title: Selecting an appropriate solving method rather than forcing every recurrence into one formula
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1488,11 +1488,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: dynamic-programming
-  title: Quy hoạch động
+  title: Dynamic Programming
   childs:
   - slug: dynamic-programming-001
-    title: Không gian trạng thái và ý nghĩa của một trạng thái
-    status: ''
+    title: State space and the semantic meaning of a state
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1500,8 +1500,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: dynamic-programming-002
-    title: Số trạng thái có thể có khác với số trạng thái thực sự đạt tới
-    status: ''
+    title: Possible states versus states actually reachable
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1509,8 +1509,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: dynamic-programming-003
-    title: Chi phí bằng số trạng thái nhân chi phí chuyển trong đúng điều kiện
-    status: ''
+    title: Cost as state count times transition cost under valid conditions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1518,8 +1518,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: dynamic-programming-004
-    title: Đếm cạnh của đồ thị phụ thuộc khi số chuyển không đều
-    status: ''
+    title: Counting dependency graph edges when transition counts vary
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1527,8 +1527,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: dynamic-programming-005
-    title: Ghi nhớ kết quả và bảo đảm mỗi trạng thái chỉ được tính hữu ích một lần
-    status: ''
+    title: Memoization and ensuring each state is usefully computed once
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1536,8 +1536,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: dynamic-programming-006
-    title: Chi phí tra cứu bộ nhớ đệm bằng mảng, bảng băm hoặc cây
-    status: ''
+    title: Cache lookup cost using arrays, hash tables, or trees
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1545,8 +1545,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: dynamic-programming-007
-    title: Đệ quy có ghi nhớ so với tính bảng theo thứ tự phụ thuộc
-    status: ''
+    title: Top-down memoization versus bottom-up tabulation in dependency order
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1554,8 +1554,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: dynamic-programming-008
-    title: Bộ nhớ bảng kết quả và ngăn xếp lời gọi
-    status: ''
+    title: Table memory and call stack overhead
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1563,8 +1563,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: dynamic-programming-009
-    title: Nén chiều, mảng cuộn và điều kiện không mất dữ liệu cần dùng
-    status: ''
+    title: Dimension reduction, rolling arrays, and preserving needed data
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1572,8 +1572,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: dynamic-programming-010
-    title: Chi phí khôi phục lời giải bên cạnh chỉ tính giá trị tối ưu
-    status: ''
+    title: Cost of reconstructing the solution alongside computing the optimal value
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1581,8 +1581,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: dynamic-programming-011
-    title: Đếm trạng thái theo tập con, đoạn và nhiều tham số
-    status: ''
+    title: Counting states over subsets, intervals, and multiple parameters
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1590,8 +1590,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: dynamic-programming-012
-    title: Bài toán ba lô và dấu hiệu độ phức tạp giả đa thức
-    status: ''
+    title: Knapsack problem and signs of pseudo-polynomial complexity
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1599,8 +1599,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: dynamic-programming-013
-    title: Chi phí biểu diễn và sao chép giá trị trong mỗi ô
-    status: ''
+    title: Representation and copying cost of values stored in each cell
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1608,8 +1608,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: dynamic-programming-014
-    title: Lỗi bỏ qua vòng duyệt chuyển trạng thái hoặc dữ liệu không đạt tới
-    status: ''
+    title: Pitfalls of omitting transition loops or counting unreachable states
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1617,11 +1617,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: data-structure-costs
-  title: Chi phí cấu trúc dữ liệu
+  title: Data Structure Costs
   childs:
   - slug: data-structure-costs-001
-    title: Mảng cố định, mảng động và danh sách liên kết theo từng phép toán
-    status: ''
+    title: Static arrays, dynamic arrays, and linked lists per operation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1629,8 +1629,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: data-structure-costs-002
-    title: Chi phí thao tác khi đã biết vị trí khác với phải tìm vị trí
-    status: ''
+    title: Operation cost when position is known versus when searching is required
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1638,8 +1638,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: data-structure-costs-003
-    title: Ngăn xếp, hàng đợi và deque trên các cách cài đặt
-    status: ''
+    title: Stacks, queues, and deques across implementations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1647,8 +1647,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: data-structure-costs-004
-    title: 'Bảng băm: chi phí băm khóa, hệ số tải và va chạm'
-    status: ''
+    title: 'Hash tables: key hashing cost, load factor, and collisions'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1656,8 +1656,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: data-structure-costs-005
-    title: Thời gian kỳ vọng của bảng băm khác với bảo đảm xấu nhất
-    status: ''
+    title: Expected time of hash tables versus worst-case guarantees
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1665,8 +1665,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: data-structure-costs-006
-    title: BST theo chiều cao và ảnh hưởng của dữ liệu đã có thứ tự
-    status: ''
+    title: Binary search trees by height and the effect of pre-sorted inputs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1674,8 +1674,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: data-structure-costs-007
-    title: Cây cân bằng và số lần cập nhật thông tin phụ
-    status: ''
+    title: Balanced trees and maintenance cost of auxiliary metadata
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1683,8 +1683,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: data-structure-costs-008
-    title: 'Heap: thêm, lấy cực trị, đổi ưu tiên và xây từ dưới lên'
-    status: ''
+    title: 'Heaps: insert, extract extremum, priority update, and bottom-up construction'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1692,8 +1692,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: data-structure-costs-009
-    title: Trie theo độ dài khóa và cách lưu tập nhánh
-    status: ''
+    title: Tries by key length and branch storage strategies
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1701,8 +1701,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: data-structure-costs-010
-    title: Cây đoạn và Fenwick theo số mức cấu trúc
-    status: ''
+    title: Segment trees and Fenwick trees by structural depth
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1710,8 +1710,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: data-structure-costs-011
-    title: 'DSU: hợp theo hạng, nén đường đi và chi phí cả chuỗi'
-    status: ''
+    title: 'Disjoint Set Union: union by rank, path compression, and sequence cost'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1719,8 +1719,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: data-structure-costs-012
-    title: Chi phí duyệt mọi phần tử cùng chi phí duy trì bộ duyệt
-    status: ''
+    title: Traversal cost over all elements and iterator maintenance cost
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1728,8 +1728,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: data-structure-costs-013
-    title: Phối hợp nhiều cấu trúc và cộng chi phí cập nhật các chỉ mục
-    status: ''
+    title: Combining multiple structures and summing index update costs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1737,8 +1737,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: data-structure-costs-014
-    title: Không coi thao tác thư viện là hằng số chỉ vì có một lời gọi
-    status: ''
+    title: Never treating library calls as constant time merely because they are a single call
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1746,11 +1746,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: searching-and-sorting
-  title: Tìm kiếm và sắp xếp
+  title: Searching and Sorting
   childs:
   - slug: searching-and-sorting-001
-    title: Tìm kiếm tuyến tính và phân bố vị trí cần tìm
-    status: ''
+    title: Linear search and target position distribution
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1758,8 +1758,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: searching-and-sorting-002
-    title: 'Tìm kiếm nhị phân: số phép so sánh và điều kiện truy cập dữ liệu'
-    status: ''
+    title: 'Binary search: comparison count and data access requirements'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1767,8 +1767,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: searching-and-sorting-003
-    title: Chèn vào mảng đã sắp xếp và chi phí dịch chuyển
-    status: ''
+    title: Inserting into a sorted array and element shifting cost
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1776,8 +1776,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: searching-and-sorting-004
-    title: Sắp xếp chèn và số nghịch thế của đầu vào
-    status: ''
+    title: Insertion sort and input inversion count
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1785,8 +1785,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: searching-and-sorting-005
-    title: Sắp xếp chọn và số phép so sánh không phụ thuộc nhiều vào thứ tự
-    status: ''
+    title: Selection sort and order-insensitive comparison count
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1794,8 +1794,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: searching-and-sorting-006
-    title: Sắp xếp nổi bọt với hoặc không có điều kiện dừng sớm
-    status: ''
+    title: Bubble sort with and without early termination
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1803,8 +1803,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: searching-and-sorting-007
-    title: 'Sắp xếp trộn: truy hồi thời gian và bộ nhớ phụ'
-    status: ''
+    title: 'Merge sort: time recurrence and auxiliary space'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1812,8 +1812,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: searching-and-sorting-008
-    title: Quicksort với phân hoạch cân bằng, lệch và nhiều khóa trùng
-    status: ''
+    title: Quicksort with balanced, skewed, and duplicate-heavy partitions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1821,8 +1821,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: searching-and-sorting-009
-    title: Heapsort và tổng chi phí xây heap rồi lấy phần tử
-    status: ''
+    title: Heapsort and total cost of heap construction plus extractions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1830,8 +1830,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: searching-and-sorting-010
-    title: Counting sort theo số phần tử và miền giá trị
-    status: ''
+    title: Counting sort by element count and value range
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1839,8 +1839,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: searching-and-sorting-011
-    title: Radix sort theo số lượt, cơ số và độ dài khóa
-    status: ''
+    title: Radix sort by passes, radix, and key length
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1848,8 +1848,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: searching-and-sorting-012
-    title: Bucket sort và giả định phân bố dữ liệu
-    status: ''
+    title: Bucket sort and data distribution assumptions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1857,8 +1857,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: searching-and-sorting-013
-    title: 'Quickselect: chỉ theo nhánh chứa hạng cần tìm'
-    status: ''
+    title: 'Quickselect: recursing only into the branch containing the target rank'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1866,8 +1866,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: searching-and-sorting-014
-    title: Chọn phần tử bằng median-of-medians và truy hồi chia không đều
-    status: ''
+    title: Median-of-medians selection and unequal split recurrence
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1875,8 +1875,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: searching-and-sorting-015
-    title: So sánh tính ổn định, tính tại chỗ và chi phí so sánh khóa
-    status: ''
+    title: Comparing stability, in-place behavior, and key comparison costs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1884,8 +1884,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: searching-and-sorting-016
-    title: Vì sao thuật toán không dựa trên so sánh có thể vượt cận của mô hình so sánh
-    status: ''
+    title: Why non-comparison algorithms can beat comparison-model lower bounds
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1893,11 +1893,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: graphs-and-representations
-  title: Đồ thị và biểu diễn
+  title: Graphs and Representations
   childs:
   - slug: graphs-and-representations-001
-    title: Đếm chi phí theo số đỉnh V và số cạnh E
-    status: ''
+    title: Expressing costs in terms of vertices V and edges E
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1905,8 +1905,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graphs-and-representations-002
-    title: Danh sách kề so với ma trận kề trong phép duyệt láng giềng
-    status: ''
+    title: Adjacency list versus adjacency matrix for neighbor iteration
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1914,8 +1914,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graphs-and-representations-003
-    title: BFS và DFS theo biểu diễn đồ thị
-    status: ''
+    title: BFS and DFS complexity by graph representation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1923,8 +1923,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graphs-and-representations-004
-    title: Đỉnh không liên thông và vòng duyệt để bao phủ toàn bộ đồ thị
-    status: ''
+    title: Disconnected vertices and outer loops covering the entire graph
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1932,8 +1932,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graphs-and-representations-005
-    title: Chi phí thêm, xóa và kiểm tra cạnh theo cấu trúc lưu trữ
-    status: ''
+    title: Edge insertion, deletion, and lookup cost by storage structure
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1941,8 +1941,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graphs-and-representations-006
-    title: Sắp xếp tôpô bằng bậc vào và hàng đợi
-    status: ''
+    title: Topological sort using in-degrees and a queue
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1950,8 +1950,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graphs-and-representations-007
-    title: Dijkstra với mảng, heap nhị phân và thao tác giảm khóa ưu tiên (decrease-key)
-    status: ''
+    title: Dijkstra with arrays, binary heaps, and decrease-key operations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1959,8 +1959,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graphs-and-representations-008
-    title: Phần tử cũ trong heap khi dùng cách thêm bản ghi mới
-    status: ''
+    title: Stale entries in heaps when using lazy insertion
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1968,8 +1968,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graphs-and-representations-009
-    title: Bellman–Ford và số lượt quét cạnh
-    status: ''
+    title: Bellman-Ford and edge relaxation passes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1977,8 +1977,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graphs-and-representations-010
-    title: Floyd–Warshall và ba chiều lặp theo số đỉnh
-    status: ''
+    title: Floyd-Warshall and three nested vertex loops
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1986,8 +1986,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graphs-and-representations-011
-    title: Kruskal với chi phí sắp xếp cạnh và hợp nhất tập hợp
-    status: ''
+    title: Kruskal with edge sorting and union-find costs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1995,8 +1995,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graphs-and-representations-012
-    title: Prim và ảnh hưởng của biểu diễn cùng hàng đợi ưu tiên
-    status: ''
+    title: Prim and the impact of graph representation and priority queue
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2004,8 +2004,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graphs-and-representations-013
-    title: Phân biệt đồ thị thưa, đồ thị dày và việc thay E bằng V²
-    status: ''
+    title: Sparse graphs, dense graphs, and replacing E with V^2
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2013,8 +2013,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graphs-and-representations-014
-    title: Chi phí khôi phục đường đi và xuất kết quả
-    status: ''
+    title: Path reconstruction and output formatting costs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2022,8 +2022,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: graphs-and-representations-015
-    title: Kích thước trọng số và giới hạn của giả định phép cộng hằng số
-    status: ''
+    title: Edge weight magnitude and limits of constant-time addition assumptions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2031,11 +2031,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: amortized-analysis
-  title: Phân tích khấu hao
+  title: Amortized Analysis
   childs:
   - slug: amortized-analysis-001
-    title: Một thao tác đắt nhưng cả chuỗi vẫn có chi phí thấp
-    status: ''
+    title: An expensive single operation whose sequence cost remains low
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2043,8 +2043,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: amortized-analysis-002
-    title: Phân biệt khấu hao với trung bình theo phân bố đầu vào
-    status: ''
+    title: Distinguishing amortized cost from average-case over input distributions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2052,8 +2052,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: amortized-analysis-003
-    title: Phương pháp tổng hợp và chặn tổng chi phí
-    status: ''
+    title: Aggregate method and bounding total sequence cost
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2061,8 +2061,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: amortized-analysis-004
-    title: Bộ đếm nhị phân và tổng số lần lật bit
-    status: ''
+    title: Binary counter and total bit flips
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2070,8 +2070,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: amortized-analysis-005
-    title: Ngăn xếp có thao tác lấy nhiều phần tử (multipop) và đếm vòng đời phần tử
-    status: ''
+    title: Stack with multipop and element lifetime counting
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2079,8 +2079,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: amortized-analysis-006
-    title: Hàng đợi bằng hai ngăn xếp và số lần di chuyển mỗi phần tử
-    status: ''
+    title: Queue implemented with two stacks and element moves
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2088,8 +2088,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: amortized-analysis-007
-    title: Mảng động tăng theo cấp số nhân và chi phí sao chép tích lũy
-    status: ''
+    title: Exponentially growing dynamic arrays and cumulative copying cost
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2097,8 +2097,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: amortized-analysis-008
-    title: Ngưỡng tăng–giảm dung lượng và tránh dao động cấp phát
-    status: ''
+    title: Growth and shrink thresholds to avoid allocation thrashing
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2106,8 +2106,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: amortized-analysis-009
-    title: Phương pháp kế toán và nơi lưu khoản trả trước
-    status: ''
+    title: Accounting method and where prepaid credits are stored
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2115,8 +2115,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: amortized-analysis-010
-    title: Điều kiện khoản tín dụng hợp lệ khi kết thúc mọi tiền tố thao tác
-    status: ''
+    title: Credit invariant at the end of every operation prefix
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2124,8 +2124,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: amortized-analysis-011
-    title: Phương pháp thế năng và công thức chi phí khấu hao
-    status: ''
+    title: Potential method and the amortized cost formula
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2133,8 +2133,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: amortized-analysis-012
-    title: Thế năng ban đầu, cận dưới thế năng và tổng dạng triệt tiêu
-    status: ''
+    title: Initial potential, potential lower bound, and telescoping sums
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2142,8 +2142,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: amortized-analysis-013
-    title: Chọn hàm thế năng theo công việc còn tích lũy
-    status: ''
+    title: Choosing a potential function based on accumulated pending work
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2151,8 +2151,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: amortized-analysis-014
-    title: Khấu hao cho cây splay và cấu trúc cập nhật lười ở mức định hướng
-    status: ''
+    title: Amortization for splay trees and lazy structures at a conceptual level
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2160,8 +2160,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: amortized-analysis-015
-    title: Bảo đảm khấu hao không giới hạn độ trễ của từng thao tác
-    status: ''
+    title: Amortized guarantees do not bound worst-case latency of individual operations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2169,8 +2169,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: amortized-analysis-016
-    title: Khử khấu hao bằng chia nhỏ công việc giữa các thao tác
-    status: ''
+    title: De-amortization by spreading work incrementally across operations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2178,11 +2178,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: probability-in-analysis
-  title: Xác suất trong phân tích
+  title: Probability in Analysis
   childs:
   - slug: probability-in-analysis-001
-    title: Không gian mẫu, biến cố và nguồn ngẫu nhiên
-    status: ''
+    title: Sample spaces, events, and sources of randomness
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2190,8 +2190,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-in-analysis-002
-    title: Biến ngẫu nhiên rời rạc và hàm chi phí ngẫu nhiên
-    status: ''
+    title: Discrete random variables and random cost functions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2199,8 +2199,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-in-analysis-003
-    title: Kỳ vọng và tính tuyến tính không đòi hỏi độc lập
-    status: ''
+    title: Expectation and linearity without requiring independence
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2208,8 +2208,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-in-analysis-004
-    title: Biến chỉ báo và kỹ thuật đếm bằng tổng chỉ báo
-    status: ''
+    title: Indicator random variables and counting via sums of indicators
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2217,8 +2217,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-in-analysis-005
-    title: Xác suất có điều kiện và công thức kỳ vọng toàn phần
-    status: ''
+    title: Conditional probability and the law of total expectation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2226,8 +2226,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-in-analysis-006
-    title: Độc lập, độc lập từng đôi và phụ thuộc giữa các lựa chọn
-    status: ''
+    title: Independence, pairwise independence, and dependence among choices
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2235,8 +2235,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-in-analysis-007
-    title: Phân bố đều, hoán vị ngẫu nhiên và lấy mẫu
-    status: ''
+    title: Uniform distributions, random permutations, and sampling
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2244,8 +2244,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-in-analysis-008
-    title: Lấy mẫu có hoàn lại so với không hoàn lại
-    status: ''
+    title: Sampling with replacement versus without replacement
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2253,8 +2253,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-in-analysis-009
-    title: Phân bố hình học và thời gian chờ đến thành công
-    status: ''
+    title: Geometric distribution and waiting time to first success
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2262,8 +2262,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-in-analysis-010
-    title: Phương sai và độ phân tán quanh kỳ vọng
-    status: ''
+    title: Variance and dispersion around the expectation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2271,8 +2271,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-in-analysis-011
-    title: Kỳ vọng của tổng khác với kỳ vọng của tích
-    status: ''
+    title: Expectation of a sum versus expectation of a product
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2280,8 +2280,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probability-in-analysis-012
-    title: Vai trò của đối thủ và thứ tự chọn đầu vào, chọn ngẫu nhiên
-    status: ''
+    title: Role of the adversary and the order of input selection versus random choices
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2289,11 +2289,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: randomized-algorithms
-  title: Thuật toán ngẫu nhiên
+  title: Randomized Algorithms
   childs:
   - slug: randomized-algorithms-001
-    title: Phân biệt thuật toán ngẫu nhiên với phân tích đầu vào ngẫu nhiên
-    status: ''
+    title: Distinguishing randomized algorithms from random-input analysis
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2301,8 +2301,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: randomized-algorithms-002
-    title: 'Las Vegas: bảo đảm đúng và thời gian thực hiện ngẫu nhiên'
-    status: ''
+    title: 'Las Vegas: guaranteed correctness with random running time'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2310,8 +2310,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: randomized-algorithms-003
-    title: 'Monte Carlo: giới hạn tài nguyên và xác suất sai'
-    status: ''
+    title: 'Monte Carlo: bounded resources with error probability'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2319,8 +2319,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: randomized-algorithms-004
-    title: Phân tích quicksort ngẫu nhiên bằng số cặp phần tử được so sánh
-    status: ''
+    title: Analyzing randomized Quicksort by counting compared pairs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2328,8 +2328,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: randomized-algorithms-005
-    title: Truy hồi kỳ vọng cho phân hoạch ngẫu nhiên
-    status: ''
+    title: Expected recurrence for randomized partitioning
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2337,8 +2337,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: randomized-algorithms-006
-    title: Quickselect ngẫu nhiên và phân tích tiến triển kỳ vọng
-    status: ''
+    title: Randomized Quickselect and expected progress analysis
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2346,8 +2346,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: randomized-algorithms-007
-    title: Tìm cực trị theo thứ tự ngẫu nhiên và số lần cập nhật kỷ lục
-    status: ''
+    title: Finding extrema in random order and record update counts
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2355,8 +2355,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: randomized-algorithms-008
-    title: Băm phổ dụng và số va chạm kỳ vọng
-    status: ''
+    title: Universal hashing and expected collision counts
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2364,8 +2364,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: randomized-algorithms-009
-    title: Thuật toán thử lại và chi phí theo xác suất thành công
-    status: ''
+    title: Retry algorithms and cost by success probability
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2373,8 +2373,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: randomized-algorithms-010
-    title: Khuếch đại xác suất thành công bằng lặp độc lập
-    status: ''
+    title: Amplifying success probability via independent repetition
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2382,8 +2382,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: randomized-algorithms-011
-    title: Dừng với xác suất một không tự bảo đảm kỳ vọng thời gian hữu hạn
-    status: ''
+    title: Termination with probability 1 does not guarantee finite expected time
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2391,8 +2391,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: randomized-algorithms-012
-    title: Chi phí sinh ngẫu nhiên và cách công bố giả định
-    status: ''
+    title: Cost of random bit generation and stating assumptions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2400,8 +2400,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: randomized-algorithms-013
-    title: Hạt giống cố định, tái hiện kết quả và giới hạn của thử nghiệm ngẫu nhiên
-    status: ''
+    title: Fixed seeds, reproducibility, and limitations of randomized experiments
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2409,11 +2409,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: probabilistic-bounds
-  title: Cận xác suất
+  title: Probabilistic Bounds
   childs:
   - slug: probabilistic-bounds-001
-    title: Vì sao biết kỳ vọng chưa đủ để chặn một lần chạy chậm
-    status: ''
+    title: Why knowing expectation alone cannot rule out a slow run
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2421,8 +2421,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probabilistic-bounds-002
-    title: Bất đẳng thức Markov cho biến ngẫu nhiên không âm
-    status: ''
+    title: Markov's inequality for non-negative random variables
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2430,8 +2430,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probabilistic-bounds-003
-    title: Bất đẳng thức Chebyshev khi biết phương sai hữu hạn
-    status: ''
+    title: Chebyshev's inequality given finite variance
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2439,8 +2439,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probabilistic-bounds-004
-    title: Cận Chernoff và điều kiện độc lập phù hợp
-    status: ''
+    title: Chernoff bounds and appropriate independence conditions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2448,8 +2448,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probabilistic-bounds-005
-    title: Chặn xác suất hợp các biến cố mà không cần giả định độc lập
-    status: ''
+    title: Union bound for events without assuming independence
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2457,8 +2457,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probabilistic-bounds-006
-    title: Quy ước xác suất cao và hằng số trong cận lỗi
-    status: ''
+    title: High-probability conventions and constants in error bounds
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2466,8 +2466,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probabilistic-bounds-007
-    title: Chặn thời gian cho một thao tác khác với cho toàn bộ chuỗi
-    status: ''
+    title: Bounding time for one operation versus an entire sequence
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2475,8 +2475,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probabilistic-bounds-008
-    title: Chặn chiều cao của cấu trúc ngẫu nhiên ở mức định hướng
-    status: ''
+    title: Bounding the height of randomized structures at a conceptual level
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2484,8 +2484,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probabilistic-bounds-009
-    title: Đổi mức bảo đảm bằng số lần lặp hoặc tham số nội tại
-    status: ''
+    title: Trading guarantee strength via repetition counts or internal parameters
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2493,8 +2493,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probabilistic-bounds-010
-    title: Những sai lầm khi áp dụng cận độc lập cho dữ liệu phụ thuộc
-    status: ''
+    title: Pitfalls of applying independence bounds to dependent data
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2502,8 +2502,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: probabilistic-bounds-011
-    title: Phân biệt cận đuôi lý thuyết với phân vị đo được từ số mẫu hữu hạn
-    status: ''
+    title: Distinguishing theoretical tail bounds from empirical quantiles on finite samples
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2511,11 +2511,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: lower-bounds
-  title: Cận dưới
+  title: Lower Bounds
   childs:
   - slug: lower-bounds-001
-    title: Cận dưới cho một thuật toán khác với cận dưới cho mọi thuật toán
-    status: ''
+    title: Lower bound for one algorithm versus lower bound for all algorithms
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2523,8 +2523,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: lower-bounds-002
-    title: Phát biểu cận dưới phải chỉ rõ mô hình và phạm vi đầu vào
-    status: ''
+    title: Lower bound statements must specify the model and input scope
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2532,8 +2532,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: lower-bounds-003
-    title: Cận đọc dữ liệu và cận ghi kết quả
-    status: ''
+    title: Input-reading and output-writing lower bounds
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2541,8 +2541,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: lower-bounds-004
-    title: Cây quyết định và số khả năng phải phân biệt
-    status: ''
+    title: Decision trees and the number of outcomes to distinguish
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2550,8 +2550,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: lower-bounds-005
-    title: Cận so sánh cho tìm kiếm trong một dãy đã sắp xếp
-    status: ''
+    title: Comparison lower bound for searching a sorted sequence
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2559,8 +2559,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: lower-bounds-006
-    title: Cận so sánh cho sắp xếp các khóa phân biệt từ n! hoán vị
-    status: ''
+    title: Comparison lower bound for sorting distinct keys from n! permutations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2568,8 +2568,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: lower-bounds-007
-    title: Cận cho tìm phần tử lớn nhất bằng các phép so sánh
-    status: ''
+    title: Comparison lower bound for finding the maximum element
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2577,8 +2577,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: lower-bounds-008
-    title: Phương pháp đối thủ và trì hoãn thông tin
-    status: ''
+    title: Adversary arguments and deferring information
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2586,8 +2586,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: lower-bounds-009
-    title: Đếm thông tin và giới hạn của một phép truy vấn
-    status: ''
+    title: Information counting and limits of a single query
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2595,8 +2595,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: lower-bounds-010
-    title: Quy dẫn một bài toán đã có cận dưới sang bài toán đang xét
-    status: ''
+    title: Reducing a problem with a known lower bound to the target problem
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2604,8 +2604,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: lower-bounds-011
-    title: Cận thời gian–không gian và các dạng đánh đổi
-    status: ''
+    title: Time-space lower bounds and tradeoff forms
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2613,8 +2613,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: lower-bounds-012
-    title: Khi thuật toán đạt cận dưới và ý nghĩa của tối ưu tiệm cận
-    status: ''
+    title: When an algorithm matches a lower bound and asymptotic optimality
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2622,8 +2622,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: lower-bounds-013
-    title: Vì sao đổi mô hình có thể vượt qua một cận dưới cũ
-    status: ''
+    title: Why changing the computation model can bypass an old lower bound
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2631,11 +2631,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: reductions-and-hardness
-  title: Quy dẫn và độ khó
+  title: Reductions and Hardness
   childs:
   - slug: reductions-and-hardness-001
-    title: Quy dẫn như cách chuyển một bài toán thành bài toán khác
-    status: ''
+    title: Reductions as transforming one problem into another
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2643,8 +2643,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: reductions-and-hardness-002
-    title: Chiều quy dẫn khi chứng minh cận dưới hoặc độ khó
-    status: ''
+    title: Reduction direction when proving lower bounds or hardness
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2652,8 +2652,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: reductions-and-hardness-003
-    title: Chi phí biến đổi đầu vào và chuyển kết quả về bài toán gốc
-    status: ''
+    title: Cost of transforming inputs and mapping solutions back
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2661,8 +2661,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: reductions-and-hardness-004
-    title: Cách quy dẫn đa thức khác với quy dẫn bảo toàn cận thời gian chặt
-    status: ''
+    title: Polynomial-time reductions versus fine-grained tight-bound reductions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2670,8 +2670,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: reductions-and-hardness-005
-    title: Phân biệt thuật toán đa thức, giả đa thức và hàm mũ
-    status: ''
+    title: Distinguishing polynomial, pseudo-polynomial, and exponential algorithms
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2679,8 +2679,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: reductions-and-hardness-006
-    title: Bài toán quyết định, tìm kiếm, tối ưu và đếm
-    status: ''
+    title: Decision, search, optimization, and counting problems
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2688,8 +2688,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: reductions-and-hardness-007
-    title: Các lớp P, NP và bộ kiểm chứng có chứng chỉ
-    status: ''
+    title: Complexity classes P, NP, and polynomial-time verifiers with certificates
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2697,8 +2697,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: reductions-and-hardness-008
-    title: NP-khó, NP-đầy đủ và điều kiện chứng minh tương ứng
-    status: ''
+    title: NP-hard, NP-complete, and corresponding proof requirements
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2706,8 +2706,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: reductions-and-hardness-009
-    title: Vì sao NP-đầy đủ không phải chứng minh cận dưới hàm mũ vô điều kiện
-    status: ''
+    title: Why NP-completeness is not an unconditional exponential lower bound
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2715,8 +2715,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: reductions-and-hardness-010
-    title: Phân biệt chưa biết thuật toán nhanh với đã chứng minh không tồn tại
-    status: ''
+    title: Distinguishing no known fast algorithm from proven impossibility
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2724,8 +2724,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: reductions-and-hardness-011
-    title: Bài toán không quyết định được nằm ngoài câu hỏi chỉ tối ưu thời gian
-    status: ''
+    title: Undecidable problems lie beyond optimizing running time
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2733,8 +2733,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: reductions-and-hardness-012
-    title: Giả thuyết độ khó và cách ghi rõ tính có điều kiện của một cận dưới
-    status: ''
+    title: Hardness assumptions and clearly stating conditional lower bounds
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2742,11 +2742,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: parameters-and-inputs
-  title: Tham số và dữ liệu
+  title: Parameters and Data Properties
   childs:
   - slug: parameters-and-inputs-001
-    title: Phân tích nhiều tham số và các miền mà mỗi thuật toán có lợi
-    status: ''
+    title: Multi-parameter analysis and regimes where each algorithm wins
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2754,8 +2754,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: parameters-and-inputs-002
-    title: Chi phí theo số kết quả được xuất ra
-    status: ''
+    title: Output-sensitive cost based on reported results
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2763,8 +2763,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: parameters-and-inputs-003
-    title: Chi phí thích nghi theo số nghịch thế hoặc các đoạn đã có thứ tự
-    status: ''
+    title: Adaptive cost based on inversions or sorted runs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2772,8 +2772,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: parameters-and-inputs-004
-    title: Số giá trị phân biệt, mức trùng khóa và phân bố tần suất
-    status: ''
+    title: Distinct value counts, key duplicates, and frequency distributions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2781,8 +2781,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: parameters-and-inputs-005
-    title: Độ thưa của dữ liệu và số trạng thái thực sự đạt tới
-    status: ''
+    title: Data sparsity and actually reachable state counts
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2790,8 +2790,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: parameters-and-inputs-006
-    title: Tham số k tách biệt với kích thước đầu vào n
-    status: ''
+    title: Parameter k separated from input size n
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2799,8 +2799,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: parameters-and-inputs-007
-    title: FPT với chi phí f(k)·n^c và điều kiện số mũ không phụ thuộc k
-    status: ''
+    title: FPT with cost f(k) * n^c where the exponent is independent of k
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2808,8 +2808,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: parameters-and-inputs-008
-    title: XP với số mũ của n có thể phụ thuộc tham số
-    status: ''
+    title: XP where the exponent of n may depend on the parameter
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2817,8 +2817,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: parameters-and-inputs-009
-    title: Thuật toán mũ chính xác và việc giảm cơ số hàm mũ
-    status: ''
+    title: Exact exponential algorithms and reducing the exponential base
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2826,8 +2826,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: parameters-and-inputs-010
-    title: Chia đôi không gian tìm kiếm (meet-in-the-middle) và đánh đổi bộ nhớ
-    status: ''
+    title: Meet-in-the-middle search splitting and memory tradeoffs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2835,8 +2835,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: parameters-and-inputs-011
-    title: Phân tích làm trơn theo mức nhiễu của dữ liệu
-    status: ''
+    title: Smoothed analysis by data noise level
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2844,8 +2844,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: parameters-and-inputs-012
-    title: Chi phí tiền xử lý được chia sẻ giữa nhiều truy vấn
-    status: ''
+    title: Amortizing preprocessing cost across multiple queries
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2853,8 +2853,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: parameters-and-inputs-013
-    title: Độ phức tạp nhạy theo chứng chỉ hoặc mức khó của từng trường hợp
-    status: ''
+    title: Instance-sensitive complexity by certificate or difficulty level
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2862,8 +2862,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: parameters-and-inputs-014
-    title: So sánh bảo đảm tổng quát với bảo đảm có điều kiện về dữ liệu
-    status: ''
+    title: Comparing worst-case guarantees with data-conditional guarantees
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2871,11 +2871,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: bit-complexity
-  title: Độ phức tạp bit
+  title: Bit Complexity
   childs:
   - slug: bit-complexity-001
-    title: Số bit của một số nguyên và tác động của dấu hoặc cách mã hóa
-    status: ''
+    title: Bit-length of an integer and effects of sign or encoding
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2883,8 +2883,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bit-complexity-002
-    title: Cộng, so sánh và dịch bit trên số nguyên nhiều từ máy
-    status: ''
+    title: Addition, comparison, and bit shifts on multi-word integers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2892,8 +2892,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bit-complexity-003
-    title: Nhân số nguyên theo cách học ở trường và theo Karatsuba
-    status: ''
+    title: Schoolbook integer multiplication versus Karatsuba multiplication
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2901,8 +2901,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bit-complexity-004
-    title: Truy hồi chi phí phép nhân khi chia các toán hạng
-    status: ''
+    title: Multiplication cost recurrence when splitting operands
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2910,8 +2910,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bit-complexity-005
-    title: Chia, lấy dư và chi phí phụ thuộc độ dài toán hạng
-    status: ''
+    title: Division, remainder, and operand-length-dependent costs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2919,8 +2919,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bit-complexity-006
-    title: 'Thuật toán Euclid: số vòng lặp khác với tổng chi phí bit'
-    status: ''
+    title: 'Euclidean algorithm: iteration count versus total bit cost'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2928,8 +2928,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bit-complexity-007
-    title: Lũy thừa nhanh theo số bit của số mũ
-    status: ''
+    title: Fast exponentiation by the bit-length of the exponent
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2937,8 +2937,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bit-complexity-008
-    title: Phép toán modulo và kích thước giá trị trung gian
-    status: ''
+    title: Modular arithmetic and intermediate value sizes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2946,8 +2946,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bit-complexity-009
-    title: Giai thừa, Fibonacci và độ dài của kết quả số học
-    status: ''
+    title: Factorials, Fibonacci numbers, and arithmetic output bit-lengths
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2955,8 +2955,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bit-complexity-010
-    title: Vì sao số phép cộng đa thức chưa đủ để kết luận thời gian đa thức
-    status: ''
+    title: Why polynomially many additions do not imply polynomial time
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2964,8 +2964,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bit-complexity-011
-    title: Quy hoạch động theo giá trị và ranh giới giả đa thức
-    status: ''
+    title: Value-based dynamic programming and the pseudo-polynomial boundary
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2973,8 +2973,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bit-complexity-012
-    title: Độ chính xác p như một tham số khi tính toán số học
-    status: ''
+    title: Precision p as a parameter in numerical computation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2982,8 +2982,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bit-complexity-013
-    title: Phân biệt độ phức tạp tính toán với sai số số học và tính ổn định
-    status: ''
+    title: Distinguishing computational complexity from numerical error and stability
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2991,11 +2991,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: io-and-locality
-  title: I/O và tính cục bộ
+  title: I/O and Locality
   childs:
   - slug: io-and-locality-001
-    title: Truyền dữ liệu vào–ra (I/O) giữa các tầng bộ nhớ
-    status: ''
+    title: Data transfers (I/O) across memory hierarchy levels
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3003,8 +3003,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: io-and-locality-002
-    title: Các tham số N, M, B trong mô hình bộ nhớ ngoài
-    status: ''
+    title: Parameters N, M, and B in the external memory model
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3012,8 +3012,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: io-and-locality-003
-    title: Quét tuần tự và truy cập ngẫu nhiên nhìn từ số lần truyền khối
-    status: ''
+    title: Sequential scans versus random access measured in block transfers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3021,8 +3021,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: io-and-locality-004
-    title: Cận I/O cho sắp xếp và giả định của mô hình
-    status: ''
+    title: External sorting I/O bound and model assumptions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3030,8 +3030,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: io-and-locality-005
-    title: Chi phí tìm kiếm theo trang trong cây B và B+
-    status: ''
+    title: Page-based search cost in B-trees and B+ trees
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3039,8 +3039,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: io-and-locality-006
-    title: Ghép nhiều luồng dữ liệu để tận dụng bộ nhớ trong
-    status: ''
+    title: Multi-way merging to utilize internal memory
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3048,8 +3048,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: io-and-locality-007
-    title: Thuật toán nhận biết bộ nhớ đệm và thuật toán cache-oblivious
-    status: ''
+    title: Cache-aware and cache-oblivious algorithms
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3057,8 +3057,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: io-and-locality-008
-    title: Bố trí dữ liệu liên tiếp, theo khối và theo cấu trúc đệ quy
-    status: ''
+    title: Contiguous, blocked, and recursive data layouts
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3066,8 +3066,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: io-and-locality-009
-    title: Kích thước tập dữ liệu đang dùng và tỉ lệ trúng bộ nhớ đệm
-    status: ''
+    title: Working set size and cache hit rates
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3075,8 +3075,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: io-and-locality-010
-    title: Phân biệt số phép toán RAM với số lần truy cập thiết bị
-    status: ''
+    title: Distinguishing RAM operation counts from device access counts
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3084,8 +3084,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: io-and-locality-011
-    title: Giới hạn khi bỏ qua nén, tiền đọc và đặc điểm thiết bị
-    status: ''
+    title: Limitations of ignoring compression, prefetching, and device characteristics
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3093,11 +3093,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: parallel-analysis
-  title: Phân tích song song
+  title: Parallel Analysis
   childs:
   - slug: parallel-analysis-001
-    title: Tổng công việc W và đường phụ thuộc dài nhất S
-    status: ''
+    title: Total work W and longest dependency path (span) S
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3105,8 +3105,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: parallel-analysis-002
-    title: Đồ thị tác vụ và các phụ thuộc giới hạn thực hiện đồng thời
-    status: ''
+    title: Task graphs and dependencies limiting concurrent execution
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3114,8 +3114,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: parallel-analysis-003
-    title: Mức song song khả dụng W/S
-    status: ''
+    title: Available parallelism W/S
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3123,8 +3123,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: parallel-analysis-004
-    title: Cận dưới thời gian theo số bộ xử lý và đường phụ thuộc
-    status: ''
+    title: Time lower bounds from processor count and span
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3132,8 +3132,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: parallel-analysis-005
-    title: Nguyên lý Brent và điều kiện của mô hình lập lịch
-    status: ''
+    title: Brent's theorem and scheduling model assumptions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3141,8 +3141,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: parallel-analysis-006
-    title: Tăng tốc, hiệu suất và chi phí phụ do song song hóa
-    status: ''
+    title: Speedup, efficiency, and parallelization overhead
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3150,8 +3150,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: parallel-analysis-007
-    title: Định luật Amdahl và phần công việc phải chạy tuần tự
-    status: ''
+    title: Amdahl's law and the inherently sequential portion
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3159,8 +3159,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: parallel-analysis-008
-    title: Phân biệt quy mô bài toán cố định với quy mô tăng theo tài nguyên
-    status: ''
+    title: Fixed problem size scaling versus resource-scaled problem size
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3168,8 +3168,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: parallel-analysis-009
-    title: Chi phí tạo tác vụ, đồng bộ và truyền dữ liệu
-    status: ''
+    title: Task creation, synchronization, and communication costs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3177,8 +3177,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: parallel-analysis-010
-    title: Tranh chấp, mất cân bằng tải và chia sẻ giả
-    status: ''
+    title: Contention, load imbalance, and false sharing
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3186,8 +3186,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: parallel-analysis-011
-    title: Phân tích công việc–độ sâu cho tổng, quét tiền tố và chia để trị
-    status: ''
+    title: Work-span analysis for reductions, prefix sums, and divide-and-conquer
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3195,8 +3195,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: parallel-analysis-012
-    title: Vì sao giảm độ sâu không tự bảo đảm giảm thời gian chạy thực
-    status: ''
+    title: Why reducing span alone does not guarantee faster actual runtime
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3204,11 +3204,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: online-analysis
-  title: Phân tích trực tuyến
+  title: Online Analysis
   childs:
   - slug: online-analysis-001
-    title: Dữ liệu đến dần và quyết định trước khi biết toàn bộ đầu vào
-    status: ''
+    title: Incremental input arrival and making decisions before seeing the full input
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3216,8 +3216,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: online-analysis-002
-    title: Quyết định trực tuyến và khả năng lưu dữ liệu là hai đặc điểm độc lập
-    status: ''
+    title: Online decision-making and state storage limits as independent properties
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3225,8 +3225,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: online-analysis-003
-    title: Bộ giải tối ưu ngoại tuyến làm mốc đối chiếu
-    status: ''
+    title: Optimal offline solver as the benchmark
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3234,8 +3234,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: online-analysis-004
-    title: Tỉ số cạnh tranh và hằng số cộng trong phát biểu bảo đảm
-    status: ''
+    title: Competitive ratio and additive constants in guarantee statements
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3243,8 +3243,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: online-analysis-005
-    title: Phương pháp đối thủ cho thuật toán trực tuyến xác định
-    status: ''
+    title: Adversary arguments for deterministic online algorithms
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3252,8 +3252,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: online-analysis-006
-    title: Bài toán thuê hay mua và đánh đổi chờ đợi với cam kết
-    status: ''
+    title: Ski-rental problem and waiting-versus-committing tradeoffs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3261,8 +3261,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: online-analysis-007
-    title: Thay trang, bộ nhớ đệm và phân tích chính sách LRU
-    status: ''
+    title: Paging, caching, and analyzing the LRU policy
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3270,8 +3270,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: online-analysis-008
-    title: Phân tích pha hoặc thế năng trong chứng minh cạnh tranh
-    status: ''
+    title: Phase analysis and potential functions in competitive proofs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3279,8 +3279,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: online-analysis-009
-    title: Thuật toán ngẫu nhiên với đối thủ không thích nghi hoặc có thích nghi
-    status: ''
+    title: Randomized algorithms against oblivious versus adaptive adversaries
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3288,8 +3288,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: online-analysis-010
-    title: Phân biệt tỉ số cạnh tranh với bảo đảm xấp xỉ cho bài toán ngoại tuyến
-    status: ''
+    title: Distinguishing competitive ratios from offline approximation guarantees
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3297,8 +3297,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: online-analysis-011
-    title: Giới hạn của bảo đảm xấu nhất khi dự đoán tải thực tế
-    status: ''
+    title: Limitations of worst-case guarantees when predicting real workloads
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3306,8 +3306,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: online-analysis-012
-    title: Dòng dữ liệu, số lượt đọc và giới hạn bộ nhớ lưu trạng thái
-    status: ''
+    title: Data streams, number of passes, and state memory limits
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3315,11 +3315,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: errors-and-approximation
-  title: Sai số và xấp xỉ
+  title: Error and Approximation
   childs:
   - slug: errors-and-approximation-001
-    title: Nghiệm khả thi, giá trị tối ưu và thước đo chất lượng
-    status: ''
+    title: Feasible solutions, optimal values, and quality metrics
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3327,8 +3327,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: errors-and-approximation-002
-    title: Tỉ số xấp xỉ cho bài toán cực tiểu và cực đại
-    status: ''
+    title: Approximation ratios for minimization and maximization problems
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3336,8 +3336,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: errors-and-approximation-003
-    title: Sai số cộng khác với sai số nhân
-    status: ''
+    title: Additive error versus multiplicative error
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3345,8 +3345,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: errors-and-approximation-004
-    title: Điều kiện giá trị mục tiêu để tỉ số xấp xỉ có nghĩa
-    status: ''
+    title: Objective value conditions for meaningful approximation ratios
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3354,8 +3354,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: errors-and-approximation-005
-    title: Đánh đổi thời gian và chất lượng theo tham số ε
-    status: ''
+    title: Trading runtime and solution quality via parameter ε
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3363,8 +3363,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: errors-and-approximation-006
-    title: PTAS và sự phụ thuộc của số mũ vào độ chính xác
-    status: ''
+    title: PTAS and exponent dependence on accuracy
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3372,8 +3372,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: errors-and-approximation-007
-    title: FPTAS và yêu cầu đa thức theo cả kích thước đầu vào lẫn 1/ε
-    status: ''
+    title: FPTAS and polynomial time in both input size and 1/ε
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3381,8 +3381,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: errors-and-approximation-008
-    title: Phân tích bằng cận dưới của tối ưu và cách tính phần chi phí dư
-    status: ''
+    title: Analyzing via lower bounds on optimum and bounding excess cost
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3390,8 +3390,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: errors-and-approximation-009
-    title: Bảo đảm xấp xỉ khác với hiệu quả quan sát của một phương pháp kinh nghiệm (heuristic)
-    status: ''
+    title: Approximation guarantees versus observed heuristic effectiveness
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3399,8 +3399,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: errors-and-approximation-010
-    title: Xác suất đúng, sai số ước lượng và chi phí lấy mẫu
-    status: ''
+    title: Confidence probability, estimation error, and sampling cost
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3408,8 +3408,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: errors-and-approximation-011
-    title: Chi phí duy trì bản tóm tắt dữ liệu trong mô hình dòng
-    status: ''
+    title: Cost of maintaining data summaries in the streaming model
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3417,8 +3417,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: errors-and-approximation-012
-    title: Phân biệt xấp xỉ nghiệm, xấp xỉ số học và xấp xỉ một hàm chi phí
-    status: ''
+    title: Distinguishing solution approximation, numerical approximation, and cost-function approximation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3426,11 +3426,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: experimental-analysis
-  title: Phân tích thực nghiệm
+  title: Empirical Analysis
   childs:
   - slug: experimental-analysis-001
-    title: Chuyển câu hỏi phân tích thành giả thuyết có thể kiểm tra
-    status: ''
+    title: Turning analytical questions into testable hypotheses
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3438,8 +3438,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: experimental-analysis-002
-    title: Chọn kích thước dữ liệu và phân bố đầu vào đại diện
-    status: ''
+    title: Selecting representative input sizes and distributions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3447,8 +3447,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: experimental-analysis-003
-    title: Dữ liệu ngẫu nhiên, đã có thứ tự, lệch và đối kháng
-    status: ''
+    title: Random, pre-sorted, skewed, and adversarial inputs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3456,8 +3456,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: experimental-analysis-004
-    title: Đo thời gian chạy thay vì trộn với tạo dữ liệu hoặc xuất kết quả
-    status: ''
+    title: Measuring execution time without mixing in data generation or output
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3465,8 +3465,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: experimental-analysis-005
-    title: Khởi động, biên dịch động và trạng thái bộ nhớ đệm
-    status: ''
+    title: Warmup, dynamic compilation, and cache state
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3474,8 +3474,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: experimental-analysis-006
-    title: Cấp phát, thu gom rác và biến động do môi trường chạy
-    status: ''
+    title: Allocation, garbage collection, and runtime environment variance
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3483,8 +3483,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: experimental-analysis-007
-    title: Lặp thí nghiệm, kiểm soát hạt giống và tái hiện kết quả
-    status: ''
+    title: Repeating experiments, controlling seeds, and reproducing results
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3492,8 +3492,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: experimental-analysis-008
-    title: Trung vị, phân vị, độ phân tán và các lần chạy bất thường
-    status: ''
+    title: Medians, quantiles, dispersion, and outlier runs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3501,8 +3501,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: experimental-analysis-009
-    title: Đếm phép so sánh, lần cấp phát hoặc truy cập dữ liệu
-    status: ''
+    title: Counting comparisons, allocations, or data accesses
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3510,8 +3510,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: experimental-analysis-010
-    title: Đồ thị thời gian theo n và các phép chuẩn hóa n, n log n, n²
-    status: ''
+    title: Time-vs-n plots and normalizations by n, n log n, and n^2
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3519,8 +3519,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: experimental-analysis-011
-    title: Đồ thị log–log và giới hạn của suy ra số mũ từ dữ liệu
-    status: ''
+    title: Log-log plots and limitations of inferring exponents from data
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3528,8 +3528,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: experimental-analysis-012
-    title: Đo bộ nhớ cực đại khác với tổng số byte được cấp phát
-    status: ''
+    title: Measuring peak memory versus total allocated bytes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3537,8 +3537,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: experimental-analysis-013
-    title: So sánh công bằng giữa các cách cài đặt và cùng tiêu chí kết quả
-    status: ''
+    title: Fair comparisons across implementations under identical output criteria
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3546,8 +3546,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: experimental-analysis-014
-    title: Vì sao khớp một đường cong hữu hạn không chứng minh được cận tiệm cận
-    status: ''
+    title: Why fitting a finite curve cannot prove an asymptotic bound
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3555,8 +3555,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: experimental-analysis-015
-    title: Trình bày môi trường, số mẫu, sai số và những giả định chưa kiểm chứng
-    status: ''
+    title: Reporting environment, sample counts, error bars, and unverified assumptions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3564,11 +3564,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: practice
-  title: Thực hành tổng hợp
+  title: Capstone Practice
   childs:
   - slug: practice-001
-    title: Quy trình đọc mã, xác định tham số và chọn mô hình chi phí
-    status: ''
+    title: Workflow for reading code, identifying parameters, and selecting a cost model
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3576,8 +3576,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: practice-002
-    title: Viết hàm chi phí trước khi rút gọn bằng ký hiệu tiệm cận
-    status: ''
+    title: Writing exact cost functions before simplifying with asymptotic notation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3585,8 +3585,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: practice-003
-    title: Đếm vòng lặp phụ thuộc và kiểm tra bằng ví dụ nhỏ
-    status: ''
+    title: Counting dependent loops and verifying with small examples
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3594,8 +3594,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: practice-004
-    title: Lập truy hồi từ mã thay vì đoán theo tên thuật toán
-    status: ''
+    title: Deriving recurrences from code rather than guessing by algorithm name
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3603,8 +3603,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: practice-005
-    title: Giải cùng một truy hồi bằng cây đệ quy, thế và định lý phù hợp
-    status: ''
+    title: Solving one recurrence via recursion tree, substitution, and a fitting theorem
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3612,8 +3612,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: practice-006
-    title: Tính thời gian cùng bộ nhớ cho thuật toán đệ quy
-    status: ''
+    title: Computing both time and space complexity for recursive algorithms
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3621,8 +3621,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: practice-007
-    title: Phân tích một thuật toán có thư viện, sao chép và cấp phát ẩn
-    status: ''
+    title: Analyzing an algorithm with hidden library, copying, and allocation costs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3630,8 +3630,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: practice-008
-    title: Chứng minh chi phí khấu hao cho cả chuỗi cập nhật
-    status: ''
+    title: Proving amortized cost for a full sequence of updates
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3639,8 +3639,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: practice-009
-    title: Chỉ rõ nguồn ngẫu nhiên trong một phân tích kỳ vọng
-    status: ''
+    title: Pinpointing the source of randomness in an expected-value analysis
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3648,8 +3648,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: practice-010
-    title: Dựng phản ví dụ cho một kết luận cận trên hoặc cận dưới sai
-    status: ''
+    title: Constructing a counterexample to a false upper or lower bound claim
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3657,8 +3657,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: practice-011
-    title: So sánh hai thuật toán theo nhiều tham số và điểm giao thực tế
-    status: ''
+    title: Comparing two algorithms across multiple parameters and real crossover points
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3666,8 +3666,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: practice-012
-    title: Đối chiếu dự đoán lý thuyết với kết quả đo có thể tái hiện
-    status: ''
+    title: Comparing theoretical predictions against reproducible measurements
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3675,8 +3675,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: practice-013
-    title: Lập báo cáo gồm giả định, tính đúng, chi phí, bảo đảm và giới hạn
-    status: ''
+    title: Writing an analysis report covering assumptions, correctness, costs, guarantees, and limits
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3684,8 +3684,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: practice-014
-    title: Bài tập tổng hợp từ đặc tả bài toán đến lập luận hiệu năng hoàn chỉnh
-    status: ''
+    title: End-to-end capstone exercise from problem specification to complete performance argument
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''

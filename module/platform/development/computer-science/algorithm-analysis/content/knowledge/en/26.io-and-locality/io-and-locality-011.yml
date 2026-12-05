@@ -1,3 +1,3 @@
-menuLevel1: I/O và tính cục bộ
-menuLevel2: Giới hạn khi bỏ qua nén, tiền đọc và đặc điểm thiết bị
-status: ''
+menuLevel1: I/O and Locality
+menuLevel2: Limitations of ignoring compression, prefetching, and device characteristics
+status: TRANSLATE

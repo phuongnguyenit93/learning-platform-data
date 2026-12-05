@@ -1,4 +1,4 @@
-# Not a Managed Type and Entity Scanning Errors
+# Not a managed type errors and Entity scanning issues
 
 The error `Not a managed type: class ...` typically occurs when Spring Data JPA initializes a repository or when JPA accesses the metamodel. It means the current persistence unit does not recognize the class declared as the repository's domain type as a JPA entity.
 

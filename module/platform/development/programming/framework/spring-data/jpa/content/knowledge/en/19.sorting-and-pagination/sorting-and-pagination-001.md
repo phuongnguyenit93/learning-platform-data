@@ -1,4 +1,4 @@
-# Sort, Sort.Order, and Multi-Property Sorting in Spring Data JPA
+# Sort, Sort.Order, and multi-property sorting
 
 Spring Data provides `Sort` to describe the sort order of query results. A `Sort` consists of one or more `Sort.Order` instances; each Order specifies a **property**, a **sort direction** (ASC/DESC), a case-insensitivity option, and a NULL-handling hint.
 

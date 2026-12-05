@@ -1,3 +1,3 @@
-menuLevel1: Mô hình bộ nhớ
-menuLevel2: Quan hệ bộ nhớ khi bắt đầu và chờ kết thúc luồng
-status: ''
+menuLevel1: Java Memory Model
+menuLevel2: Memory Visibility on Thread Start and Join
+status: TRANSLATE

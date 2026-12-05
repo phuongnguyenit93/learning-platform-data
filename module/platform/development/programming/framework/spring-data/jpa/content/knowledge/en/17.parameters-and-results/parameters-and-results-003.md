@@ -1,4 +1,4 @@
-# Passing Collections, Enums, Temporal Types, and Nullable Parameters
+# Passing collections, enums, temporal values, and nullable parameters
 
 ## 1. Objectives
 

@@ -1,4 +1,4 @@
-# JOIN FETCH to Load Data Based on Per-Case Needs
+# Using JOIN FETCH for case-specific eager loading
 
 ## 1. Fetching Data by Use Case
 

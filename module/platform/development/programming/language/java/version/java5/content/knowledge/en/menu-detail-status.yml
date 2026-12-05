@@ -1,10 +1,10 @@
 menu:
 - slug: java-5-in-modern-java
-  title: Java 5 trong Java hiện đại
+  title: Java 5 in Modern Java
   childs:
   - slug: java-5-in-modern-java-001
-    title: Vai trò của Java 5 trong nền tảng ngôn ngữ và thư viện Java
-    status: ''
+    title: Role of Java 5 in the Java Language and Standard Library
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -12,8 +12,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-5-in-modern-java-002
-    title: Kiến thức Java cần có trước khi học các tính năng Java 5
-    status: ''
+    title: Java Prerequisites Before Learning Java 5 Features
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -21,8 +21,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-5-in-modern-java-003
-    title: Mối liên hệ giữa generics, collections, boxing và vòng lặp for-each
-    status: ''
+    title: Relationship Between Generics, Collections, Boxing, and the for-each Loop
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -30,8 +30,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-5-in-modern-java-004
-    title: Mối liên hệ giữa enum, annotation và thông tin kiểu lúc chạy
-    status: ''
+    title: Relationship Between Enums, Annotations, and Runtime Type Information
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -39,8 +39,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-5-in-modern-java-005
-    title: Bức tranh tổng thể của java.util.concurrent
-    status: ''
+    title: Overview of java.util.concurrent
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -48,8 +48,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-5-in-modern-java-006
-    title: Phân biệt nguồn gốc Java 5 với API được bổ sung ở phiên bản sau
-    status: ''
+    title: Distinguishing Java 5 Origins from Later API Additions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -57,8 +57,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-5-in-modern-java-007
-    title: Tra cứu đặc tả ngôn ngữ và trạng thái API trên JDK đang sử dụng
-    status: ''
+    title: Checking Language Specifications and API Status on Your Active JDK
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -66,8 +66,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-5-in-modern-java-008
-    title: Biên dịch và thực hành các kiến thức Java 5 trên JDK còn được hỗ trợ
-    status: ''
+    title: Compiling and Practicing Java 5 Features on Supported JDKs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -75,11 +75,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: generic-types
-  title: Kiểu generic
+  title: Generic Types
   childs:
   - slug: generic-types-001
-    title: Generics và vấn đề an toàn kiểu khi tái sử dụng mã
-    status: ''
+    title: Generics and Type Safety in Code Reuse
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -87,8 +87,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-types-002
-    title: Khai báo lớp generic và tham số kiểu T, E, K, V
-    status: ''
+    title: Declaring Generic Classes and Type Parameters T, E, K, V
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -96,8 +96,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-types-003
-    title: Khai báo giao diện generic và lớp triển khai
-    status: ''
+    title: Declaring Generic Interfaces and Implementing Classes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -105,8 +105,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-types-004
-    title: Kiểu tham số hóa và đối số kiểu cụ thể
-    status: ''
+    title: Parameterized Types and Concrete Type Arguments
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -114,8 +114,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-types-005
-    title: Nhiều tham số kiểu và quan hệ giữa các tham số
-    status: ''
+    title: Multiple Type Parameters and Parameter Relationships
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -123,8 +123,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-types-006
-    title: Kiểu generic lồng nhau trong List và Map
-    status: ''
+    title: Nested Generic Types in List and Map
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -132,8 +132,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-types-007
-    title: Tham số kiểu trong trường, hàm tạo và phương thức
-    status: ''
+    title: Type Parameters in Fields, Constructors, and Methods
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -141,8 +141,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-types-008
-    title: Phạm vi tham số kiểu và giới hạn trong ngữ cảnh static
-    status: ''
+    title: Type Parameter Scope and Restrictions in Static Contexts
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -150,8 +150,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-types-009
-    title: Kế thừa lớp generic với đối số kiểu cố định hoặc được truyền tiếp
-    status: ''
+    title: Inheriting Generic Classes with Fixed or Forwarded Type Arguments
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -159,8 +159,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-types-010
-    title: Phân biệt List<Object> và List<String>
-    status: ''
+    title: Distinguishing List<Object> from List<String>
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -168,8 +168,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-types-011
-    title: Giới hạn sử dụng kiểu nguyên thủy làm đối số kiểu
-    status: ''
+    title: Restrictions on Primitive Types as Type Arguments
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -177,8 +177,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-types-012
-    title: Kiểm tra lỗi kiểu tại thời điểm biên dịch
-    status: ''
+    title: Compile-Time Type Error Checking
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -186,11 +186,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: generic-methods
-  title: Phương thức generic
+  title: Generic Methods
   childs:
   - slug: generic-methods-001
-    title: Cú pháp khai báo tham số kiểu của phương thức
-    status: ''
+    title: Syntax for Declaring Method Type Parameters
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -198,8 +198,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-methods-002
-    title: Phương thức generic static và phương thức của lớp generic
-    status: ''
+    title: Static Generic Methods vs. Instance Methods of Generic Classes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -207,8 +207,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-methods-003
-    title: Hàm tạo generic và phạm vi tham số kiểu riêng
-    status: ''
+    title: Generic Constructors and Independent Type Parameter Scope
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -216,8 +216,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-methods-004
-    title: Suy luận đối số kiểu từ lời gọi phương thức
-    status: ''
+    title: Type Argument Inference from Method Calls
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -225,8 +225,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-methods-005
-    title: Chỉ định đối số kiểu tường minh khi gọi phương thức
-    status: ''
+    title: Explicit Type Witnesses in Method Calls
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -234,8 +234,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-methods-006
-    title: Giới hạn trên bằng extends cho tham số kiểu
-    status: ''
+    title: Upper Bounds with extends for Type Parameters
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -243,8 +243,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-methods-007
-    title: Nhiều giới hạn và thứ tự lớp, giao diện trong intersection bound
-    status: ''
+    title: Multiple Bounds and Class/Interface Ordering in Intersection Bounds
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -252,8 +252,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-methods-008
-    title: Giới hạn đệ quy với Comparable<T>
-    status: ''
+    title: Recursive Type Bounds with Comparable<T>
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -261,8 +261,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-methods-009
-    title: Quan hệ giữa kiểu đầu vào và kiểu trả về
-    status: ''
+    title: Relationship Between Input Types and Return Types
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -270,8 +270,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-methods-010
-    title: Phân biệt phương thức generic với phương thức nhận Object
-    status: ''
+    title: Distinguishing Generic Methods from Methods Accepting Object
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -279,8 +279,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-methods-011
-    title: Nạp chồng phương thức generic và lỗi không xác định được lời gọi
-    status: ''
+    title: Overloading Generic Methods and Ambiguous Call Errors
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -288,11 +288,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: wildcard
-  title: Wildcard
+  title: Wildcards
   childs:
   - slug: wildcard-001
-    title: Wildcard không giới hạn với dấu ?
-    status: ''
+    title: Unbounded Wildcards with ?
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -300,8 +300,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: wildcard-002
-    title: Wildcard giới hạn trên với ? extends T
-    status: ''
+    title: Upper-Bounded Wildcards with ? extends T
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -309,8 +309,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: wildcard-003
-    title: Wildcard giới hạn dưới với ? super T
-    status: ''
+    title: Lower-Bounded Wildcards with ? super T
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -318,8 +318,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: wildcard-004
-    title: Tính bất biến của kiểu generic
-    status: ''
+    title: Invariance of Generic Types
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -327,8 +327,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: wildcard-005
-    title: Quy tắc đọc và thêm phần tử đối với từng loại wildcard
-    status: ''
+    title: Reading and Adding Element Rules for Each Wildcard Kind
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -336,8 +336,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: wildcard-006
-    title: Nguyên tắc nguồn cung cấp và nơi tiếp nhận dữ liệu theo PECS
-    status: ''
+    title: Producer Extends, Consumer Super (PECS) Principle
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -345,8 +345,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: wildcard-007
-    title: Phân biệt List<?> và List<Object>
-    status: ''
+    title: Distinguishing List<?> from List<Object>
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -354,8 +354,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: wildcard-008
-    title: Quan hệ tương thích giữa các kiểu wildcard
-    status: ''
+    title: Subtyping and Compatibility Between Wildcard Types
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -363,8 +363,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: wildcard-009
-    title: Capture conversion và tham số kiểu được trình biên dịch ghi nhận
-    status: ''
+    title: Wildcard Capture Conversion and Compiler-Inferred Type Variables
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -372,8 +372,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: wildcard-010
-    title: Phương thức trợ giúp cho wildcard capture
-    status: ''
+    title: Helper Methods for Wildcard Capture
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -381,8 +381,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: wildcard-011
-    title: Kết hợp wildcard với nhiều tham số kiểu
-    status: ''
+    title: Combining Wildcards with Multiple Type Parameters
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -390,8 +390,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: wildcard-012
-    title: Lựa chọn wildcard hay tham số kiểu có tên trong chữ ký API
-    status: ''
+    title: Choosing Wildcards vs. Named Type Parameters in API Signatures
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -399,11 +399,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: type-erasure
-  title: Xóa kiểu
+  title: Type Erasure
   childs:
   - slug: type-erasure-001
-    title: Cơ chế xóa kiểu và dạng kiểu sau biên dịch
-    status: ''
+    title: Type Erasure Mechanism and Post-Compilation Type Representation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -411,8 +411,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: type-erasure-002
-    title: Xóa kiểu của tham số không giới hạn và tham số có giới hạn
-    status: ''
+    title: Erasure of Unbounded and Bounded Type Parameters
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -420,8 +420,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: type-erasure-003
-    title: Các phép ép kiểu được trình biên dịch chèn vào
-    status: ''
+    title: Compiler-Inserted Casts After Erasure
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -429,8 +429,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: type-erasure-004
-    title: Phương thức cầu nối khi kế thừa và ghi đè kiểu generic
-    status: ''
+    title: Bridge Methods in Generic Inheritance and Overriding
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -438,8 +438,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: type-erasure-005
-    title: Trùng chữ ký phương thức sau khi xóa kiểu
-    status: ''
+    title: Method Signature Collisions After Type Erasure
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -447,8 +447,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: type-erasure-006
-    title: Kiểu reifiable và thông tin kiểu có thể kiểm tra lúc chạy
-    status: ''
+    title: Reifiable Types and Runtime-Checkable Type Information
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -456,8 +456,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: type-erasure-007
-    title: Giới hạn tạo đối tượng bằng new T()
-    status: ''
+    title: Restrictions on Instantiating Objects with new T()
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -465,8 +465,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: type-erasure-008
-    title: Giới hạn tạo mảng kiểu tham số hóa
-    status: ''
+    title: Restrictions on Creating Arrays of Parameterized Types
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -474,8 +474,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: type-erasure-009
-    title: Giới hạn kiểm tra instanceof đối với đối số kiểu
-    status: ''
+    title: Restrictions on instanceof Checks with Type Arguments
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -483,8 +483,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: type-erasure-010
-    title: Giới hạn lớp generic liên quan đến Throwable
-    status: ''
+    title: Restrictions on Generic Classes Extending Throwable
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -492,8 +492,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: type-erasure-011
-    title: Nhiễm bẩn heap và cảnh báo unchecked
-    status: ''
+    title: Heap Pollution and Unchecked Warnings
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -501,8 +501,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: type-erasure-012
-    title: Phân biệt thông tin kiểu của đối tượng với chữ ký generic được lưu trong class file
-    status: ''
+    title: Distinguishing Runtime Object Type Info from Class File Generic Signatures
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -510,11 +510,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: generic-api-design
-  title: Thiết kế API generic
+  title: Designing Generic APIs
   childs:
   - slug: generic-api-design-001
-    title: Mô hình hóa quan hệ kiểu thay cho ép kiểu tại nơi sử dụng
-    status: ''
+    title: Modeling Type Relationships Instead of Call-Site Casting
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -522,8 +522,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-api-design-002
-    title: Thiết kế lớp chứa dữ liệu generic
-    status: ''
+    title: Designing Generic Container Classes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -531,8 +531,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-api-design-003
-    title: Thiết kế hàm sao chép dữ liệu giữa các collection
-    status: ''
+    title: Designing Generic Collection Copy Methods
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -540,8 +540,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-api-design-004
-    title: Ràng buộc Comparable và Comparator trong thuật toán generic
-    status: ''
+    title: Comparable and Comparator Constraints in Generic Algorithms
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -549,8 +549,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-api-design-005
-    title: Truyền Class<T> để kiểm tra kiểu lúc chạy
-    status: ''
+    title: Passing Class<T> Type Tokens for Runtime Type Checks
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -558,8 +558,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-api-design-006
-    title: Thiết kế vùng lưu trữ phân biệt dữ liệu bằng Class<T>
-    status: ''
+    title: Designing Typesafe Heterogeneous Containers with Class<T>
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -567,8 +567,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-api-design-007
-    title: Hạn chế wildcard ở kiểu trả về khi làm API khó sử dụng
-    status: ''
+    title: Avoiding Wildcard Return Types That Hinder API Usability
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -576,8 +576,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-api-design-008
-    title: Giữ tính an toàn kiểu tại ranh giới reflection
-    status: ''
+    title: Preserving Type Safety at Reflection Boundaries
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -585,8 +585,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-api-design-009
-    title: Tài liệu hóa tham số kiểu và giới hạn bằng Javadoc
-    status: ''
+    title: Documenting Type Parameters and Bounds with Javadoc
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -594,8 +594,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: generic-api-design-010
-    title: Kiểm tra chữ ký generic bằng các trường hợp biên dịch hợp lệ và không hợp lệ
-    status: ''
+    title: Testing Generic Signatures with Valid and Invalid Compilation Cases
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -603,11 +603,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: enhanced-for-loops
-  title: Vòng lặp for-each
+  title: The for-each Loop
   childs:
   - slug: enhanced-for-loops-001
-    title: Cú pháp for-each cho mảng và Iterable
-    status: ''
+    title: Enhanced for-each Syntax for Arrays and Iterable
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -615,8 +615,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enhanced-for-loops-002
-    title: Kiểu của biến vòng lặp và chuyển đổi kiểu phần tử
-    status: ''
+    title: Loop Variable Types and Element Type Conversions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -624,8 +624,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enhanced-for-loops-003
-    title: Vai trò của Iterable<T> và Iterator<T>
-    status: ''
+    title: Roles of Iterable<T> and Iterator<T>
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -633,8 +633,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enhanced-for-loops-004
-    title: Cơ chế duyệt mảng và cơ chế duyệt Iterable
-    status: ''
+    title: Array Iteration vs. Iterable Iteration Mechanics
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -642,8 +642,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enhanced-for-loops-005
-    title: Tự xây dựng lớp có thể duyệt bằng for-each
-    status: ''
+    title: Implementing Custom Classes Usable in for-each Loops
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -651,8 +651,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enhanced-for-loops-006
-    title: Thứ tự duyệt phụ thuộc cấu trúc dữ liệu
-    status: ''
+    title: Iteration Order Dependencies on Data Structures
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -660,8 +660,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enhanced-for-loops-007
-    title: Tác động của việc gán lại biến vòng lặp
-    status: ''
+    title: Effects of Reassigning the Loop Variable
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -669,8 +669,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enhanced-for-loops-008
-    title: Phân biệt sửa đối tượng phần tử với thay phần tử trong collection
-    status: ''
+    title: Mutating Elements vs. Replacing Collection Entries
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -678,8 +678,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enhanced-for-loops-009
-    title: Giới hạn khi cần chỉ số, duyệt ngược hoặc xóa phần tử
-    status: ''
+    title: Limitations When Needing Indices, Reverse Traversal, or Element Removal
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -687,8 +687,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enhanced-for-loops-010
-    title: ConcurrentModificationException và việc sửa collection trong lúc duyệt
-    status: ''
+    title: ConcurrentModificationException and Structural Modification During Iteration
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -696,8 +696,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enhanced-for-loops-011
-    title: Vòng lặp lồng nhau và kiểm soát luồng bằng break, continue
-    status: ''
+    title: Nested Loops and Flow Control with break and continue
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -705,11 +705,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: autoboxing-unboxing
-  title: Boxing và unboxing
+  title: Autoboxing and Unboxing
   childs:
   - slug: autoboxing-unboxing-001
-    title: Chuyển đổi tự động giữa kiểu nguyên thủy và lớp bao
-    status: ''
+    title: Automatic Conversion Between Primitives and Wrapper Classes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -717,8 +717,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: autoboxing-unboxing-002
-    title: Boxing trong phép gán, truyền đối số và collection
-    status: ''
+    title: Boxing in Assignments, Method Arguments, and Collections
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -726,8 +726,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: autoboxing-unboxing-003
-    title: Unboxing trong phép tính, so sánh và điều kiện
-    status: ''
+    title: Unboxing in Arithmetic, Comparisons, and Conditions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -735,8 +735,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: autoboxing-unboxing-004
-    title: NullPointerException khi unboxing giá trị null
-    status: ''
+    title: NullPointerException When Unboxing null Values
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -744,8 +744,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: autoboxing-unboxing-005
-    title: So sánh giá trị bằng equals và so sánh tham chiếu bằng ==
-    status: ''
+    title: Value Comparison with equals vs. Reference Comparison with ==
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -753,8 +753,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: autoboxing-unboxing-006
-    title: Bộ nhớ đệm lớp bao và giới hạn bảo đảm về định danh
-    status: ''
+    title: Wrapper Caching and Identity Guarantee Limits
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -762,8 +762,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: autoboxing-unboxing-007
-    title: Phối hợp boxing, unboxing và mở rộng kiểu nguyên thủy
-    status: ''
+    title: Interaction Between Boxing, Unboxing, and Primitive Widening
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -771,8 +771,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: autoboxing-unboxing-008
-    title: Boxing trong lựa chọn phương thức nạp chồng
-    status: ''
+    title: Boxing in Overload Resolution
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -780,8 +780,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: autoboxing-unboxing-009
-    title: Chuyển đổi kiểu trong biểu thức điều kiện ba ngôi
-    status: ''
+    title: Type Conversion in Ternary Conditional Expressions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -789,8 +789,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: autoboxing-unboxing-010
-    title: Tính bất biến của lớp bao và phép tăng giảm
-    status: ''
+    title: Wrapper Immutability and Increment/Decrement Operations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -798,8 +798,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: autoboxing-unboxing-011
-    title: Rủi ro dùng đối tượng lớp bao làm khóa đồng bộ
-    status: ''
+    title: Risks of Using Wrapper Objects as Synchronization Locks
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -807,8 +807,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: autoboxing-unboxing-012
-    title: Chi phí cấp phát và unboxing trong vòng lặp
-    status: ''
+    title: Allocation and Unboxing Overhead in Loops
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -816,8 +816,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: autoboxing-unboxing-013
-    title: Phân biệt remove(int) và remove(Object) của List<Integer>
-    status: ''
+    title: Distinguishing remove(int) from remove(Object) on List<Integer>
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -825,8 +825,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: autoboxing-unboxing-014
-    title: Lựa chọn kiểu nguyên thủy hoặc lớp bao theo hợp đồng dữ liệu
-    status: ''
+    title: Choosing Primitives vs. Wrappers Based on Data Contracts
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -834,11 +834,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: enum
-  title: Enum
+  title: Enums
   childs:
   - slug: enum-001
-    title: Kiểu liệt kê và mô hình tập giá trị hữu hạn
-    status: ''
+    title: Enumerated Types and Modeling Finite Value Sets
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -846,8 +846,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enum-002
-    title: Khai báo enum và các hằng enum
-    status: ''
+    title: Declaring Enums and Enum Constants
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -855,8 +855,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enum-003
-    title: Trường dữ liệu, hàm tạo và phương thức trong enum
-    status: ''
+    title: Fields, Constructors, and Methods in Enums
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -864,8 +864,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enum-004
-    title: Quy tắc khởi tạo và tham chiếu trường static
-    status: ''
+    title: Initialization Rules and Static Field References in Enums
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -873,8 +873,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enum-005
-    title: Thân lớp riêng của từng hằng enum
-    status: ''
+    title: Constant-Specific Class Bodies
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -882,8 +882,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enum-006
-    title: Phương thức trừu tượng do từng hằng triển khai
-    status: ''
+    title: Abstract Methods Implemented per Enum Constant
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -891,8 +891,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enum-007
-    title: Enum triển khai giao diện
-    status: ''
+    title: Enums Implementing Interfaces
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -900,8 +900,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enum-008
-    title: Phân biệt name(), toString() và ordinal()
-    status: ''
+    title: Distinguishing name(), toString(), and ordinal()
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -909,8 +909,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enum-009
-    title: Tra cứu hằng bằng values() và valueOf()
-    status: ''
+    title: Looking Up Constants with values() and valueOf()
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -918,8 +918,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enum-010
-    title: So sánh hằng enum và thứ tự tự nhiên
-    status: ''
+    title: Comparing Enum Constants and Natural Ordering
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -927,8 +927,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enum-011
-    title: Sử dụng enum với câu lệnh switch
-    status: ''
+    title: Using Enums in switch Statements
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -936,8 +936,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enum-012
-    title: Giới hạn kế thừa và tạo đối tượng enum
-    status: ''
+    title: Inheritance and Instantiation Restrictions on Enums
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -945,8 +945,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enum-013
-    title: Định danh ổn định khi trao đổi dữ liệu thay cho phụ thuộc ordinal()
-    status: ''
+    title: Using Stable Identifiers Instead of ordinal() in Data Exchange
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -954,11 +954,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: enumset-enummap
-  title: EnumSet và EnumMap
+  title: EnumSet and EnumMap
   childs:
   - slug: enumset-enummap-001
-    title: Mục đích và đặc điểm biểu diễn của EnumSet
-    status: ''
+    title: Purpose and Bit-Vector Representation of EnumSet
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -966,8 +966,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enumset-enummap-002
-    title: Tạo EnumSet bằng noneOf, allOf, of và range
-    status: ''
+    title: Creating EnumSets with noneOf, allOf, of, and range
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -975,8 +975,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enumset-enummap-003
-    title: Sao chép và lấy phần bù của tập enum
-    status: ''
+    title: Copying and Complementing EnumSets
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -984,8 +984,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enumset-enummap-004
-    title: Phép hợp, giao và hiệu trên EnumSet
-    status: ''
+    title: Union, Intersection, and Difference Operations on EnumSet
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -993,8 +993,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enumset-enummap-005
-    title: Thứ tự duyệt và quy tắc null của EnumSet
-    status: ''
+    title: Iteration Order and Null Rules of EnumSet
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1002,8 +1002,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enumset-enummap-006
-    title: Dùng EnumSet để mô hình hóa tập quyền hoặc tập tùy chọn
-    status: ''
+    title: Modeling Permissions and Option Flags with EnumSet
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1011,8 +1011,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enumset-enummap-007
-    title: Mục đích và kiểu khóa của EnumMap
-    status: ''
+    title: Purpose and Key Type Constraints of EnumMap
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1020,8 +1020,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enumset-enummap-008
-    title: Tạo, truy cập và cập nhật EnumMap
-    status: ''
+    title: Creating, Accessing, and Updating EnumMap
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1029,8 +1029,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enumset-enummap-009
-    title: Thứ tự duyệt và quy tắc null của EnumMap
-    status: ''
+    title: Iteration Order and Null Rules of EnumMap
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1038,8 +1038,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enumset-enummap-010
-    title: Chi phí và tiêu chí chọn EnumMap so với Map thông thường
-    status: ''
+    title: Performance Characteristics and Choosing EnumMap over General Maps
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1047,8 +1047,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: enumset-enummap-011
-    title: Chia sẻ EnumSet, EnumMap giữa các luồng một cách an toàn
-    status: ''
+    title: Safely Sharing EnumSet and EnumMap Across Threads
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1059,8 +1059,8 @@ menu:
   title: Varargs
   childs:
   - slug: varargs-001
-    title: Tham số số lượng thay đổi và ký hiệu ba dấu chấm
-    status: ''
+    title: Variable-Arity Parameters and Ellipsis Syntax
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1068,8 +1068,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: varargs-002
-    title: Vị trí cuối cùng của tham số varargs
-    status: ''
+    title: Trailing Position Requirement for Varargs Parameters
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1077,8 +1077,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: varargs-003
-    title: Cơ chế đóng gói đối số thành mảng
-    status: ''
+    title: Implicit Array Packing of Varargs Arguments
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1086,8 +1086,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: varargs-004
-    title: Lời gọi không có đối số, một đối số hoặc nhiều đối số
-    status: ''
+    title: Invocations with Zero, One, or Multiple Arguments
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1095,8 +1095,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: varargs-005
-    title: Truyền một mảng có sẵn vào phương thức varargs
-    status: ''
+    title: Passing an Existing Array to a Varargs Method
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1104,8 +1104,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: varargs-006
-    title: Phân biệt mảng null và phần tử null
-    status: ''
+    title: Distinguishing a null Array from a null Element
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1113,8 +1113,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: varargs-007
-    title: Varargs và lựa chọn phương thức nạp chồng
-    status: ''
+    title: Varargs and Overload Resolution
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1122,8 +1122,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: varargs-008
-    title: Varargs kết hợp với kiểu nguyên thủy và boxing
-    status: ''
+    title: Varargs Combined with Primitives and Autoboxing
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1131,8 +1131,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: varargs-009
-    title: Varargs generic, kiểu không reifiable và cảnh báo an toàn kiểu
-    status: ''
+    title: Generic Varargs, Non-Reifiable Types, and Type Safety Warnings
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1140,8 +1140,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: varargs-010
-    title: Tác động khi phương thức thay đổi hoặc làm lộ mảng tham số
-    status: ''
+    title: Consequences of Mutating or Exposing the Varargs Array
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1149,8 +1149,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: varargs-011
-    title: Chi phí cấp phát và trường hợp nên dùng chữ ký cố định
-    status: ''
+    title: Allocation Overhead and When to Prefer Fixed-Arity Signatures
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1158,11 +1158,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: static-import
-  title: Static import
+  title: Static Imports
   childs:
   - slug: static-import-001
-    title: Cú pháp static import cho trường và phương thức
-    status: ''
+    title: Static Import Syntax for Fields and Methods
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1170,8 +1170,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: static-import-002
-    title: Nhập một thành viên static cụ thể
-    status: ''
+    title: Importing a Single Static Member
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1179,8 +1179,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: static-import-003
-    title: Nhập static theo ký tự đại diện
-    status: ''
+    title: Wildcard Static Imports
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1188,8 +1188,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: static-import-004
-    title: Phân biệt static import với import kiểu
-    status: ''
+    title: Distinguishing Static Imports from Type Imports
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1197,8 +1197,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: static-import-005
-    title: Quy tắc truy cập và phân giải tên
-    status: ''
+    title: Accessibility Rules and Name Resolution
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1206,8 +1206,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: static-import-006
-    title: Xung đột tên giữa các thành viên được nhập
-    status: ''
+    title: Name Collisions Among Imported Static Members
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1215,8 +1215,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: static-import-007
-    title: Tương tác với phương thức nạp chồng
-    status: ''
+    title: Interaction with Overloaded Methods
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1224,8 +1224,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: static-import-008
-    title: Tiêu chí sử dụng trong mã kiểm thử và mã tính toán dễ đọc
-    status: ''
+    title: Guidelines for Readable Test and Math Code
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1233,11 +1233,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: annotation
-  title: Annotation
+  title: Annotations
   childs:
   - slug: annotation-001
-    title: Annotation và vai trò của siêu dữ liệu trong chương trình
-    status: ''
+    title: Annotations and the Role of Program Metadata
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1245,8 +1245,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: annotation-002
-    title: Cú pháp sử dụng và khai báo kiểu annotation
-    status: ''
+    title: Syntax for Applying and Declaring Annotation Types
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1254,8 +1254,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: annotation-003
-    title: Annotation đánh dấu, một phần tử và nhiều phần tử
-    status: ''
+    title: Marker, Single-Element, and Multi-Element Annotations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1263,8 +1263,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: annotation-004
-    title: Các kiểu hợp lệ của phần tử annotation
-    status: ''
+    title: Valid Return Types for Annotation Elements
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1272,8 +1272,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: annotation-005
-    title: Giá trị mặc định và quy tắc giá trị hằng
-    status: ''
+    title: Default Values and Compile-Time Constant Rules
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1281,8 +1281,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: annotation-006
-    title: Phần tử annotation dạng mảng và annotation lồng nhau
-    status: ''
+    title: Array Annotation Elements and Nested Annotations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1290,8 +1290,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: annotation-007
-    title: '@Retention với SOURCE, CLASS và RUNTIME'
-    status: ''
+    title: '@Retention with SOURCE, CLASS, and RUNTIME'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1299,8 +1299,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: annotation-008
-    title: '@Target và giới hạn vị trí sử dụng'
-    status: ''
+    title: '@Target and Restricting Declaration Targets'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1308,8 +1308,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: annotation-009
-    title: '@Documented và tài liệu API'
-    status: ''
+    title: '@Documented and API Documentation'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1317,8 +1317,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: annotation-010
-    title: '@Inherited và giới hạn kế thừa annotation qua lớp cha'
-    status: ''
+    title: '@Inherited and Superclass Inheritance Limits'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1326,8 +1326,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: annotation-011
-    title: '@Override và kiểm tra ý định ghi đè'
-    status: ''
+    title: '@Override and Verifying Method Overriding'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1335,8 +1335,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: annotation-012
-    title: '@Deprecated và thông báo vòng đời API'
-    status: ''
+    title: '@Deprecated and Signaling API Lifecycle'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1344,8 +1344,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: annotation-013
-    title: '@SuppressWarnings và giới hạn phạm vi tắt cảnh báo'
-    status: ''
+    title: '@SuppressWarnings and Scoping Compiler Warning Suppression'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1353,8 +1353,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: annotation-014
-    title: Annotation trên package qua package-info.java
-    status: ''
+    title: Package-Level Annotations via package-info.java
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1362,11 +1362,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: runtime-annotations
-  title: Annotation lúc chạy
+  title: Runtime Annotations
   childs:
   - slug: runtime-annotations-001
-    title: Điều kiện lưu giữ để đọc annotation bằng reflection
-    status: ''
+    title: Retention Requirements for Reflective Annotation Access
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1374,8 +1374,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: runtime-annotations-002
-    title: Đọc annotation trên lớp, phương thức, hàm tạo và trường
-    status: ''
+    title: Reading Annotations on Classes, Methods, Constructors, and Fields
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1383,8 +1383,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: runtime-annotations-003
-    title: Đọc annotation trên tham số phương thức
-    status: ''
+    title: Reading Annotations on Method Parameters
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1392,8 +1392,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: runtime-annotations-004
-    title: Phân biệt annotation khai báo trực tiếp và annotation được kế thừa
-    status: ''
+    title: Distinguishing Directly Declared Annotations from Inherited Ones
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1401,8 +1401,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: runtime-annotations-005
-    title: Đọc giá trị phần tử và giá trị mặc định của annotation
-    status: ''
+    title: Reading Annotation Element Values and Defaults
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1410,8 +1410,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: runtime-annotations-006
-    title: Hợp đồng equals, hashCode và annotationType
-    status: ''
+    title: Contracts of equals, hashCode, and annotationType
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1419,8 +1419,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: runtime-annotations-007
-    title: Các lỗi khi kiểu annotation hoặc giá trị tham chiếu không còn phù hợp
-    status: ''
+    title: Errors When Annotation Types or Referenced Values Become Incompatible
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1428,8 +1428,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: runtime-annotations-008
-    title: Xây dựng bộ kiểm tra dữ liệu dựa trên annotation
-    status: ''
+    title: Building an Annotation-Driven Data Validator
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1437,8 +1437,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: runtime-annotations-009
-    title: Xây dựng bảng đăng ký hành vi dựa trên annotation
-    status: ''
+    title: Building an Annotation-Driven Handler Registry
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1446,8 +1446,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: runtime-annotations-010
-    title: Giới hạn giữa siêu dữ liệu và cơ chế thực thi nghiệp vụ
-    status: ''
+    title: Separating Declarative Metadata from Business Execution Logic
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1455,8 +1455,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: runtime-annotations-011
-    title: Chi phí tra cứu và quản lý bộ nhớ đệm annotation
-    status: ''
+    title: Lookup Overhead and Caching Annotation Metadata
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1464,11 +1464,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: reflection-generic
-  title: Reflection generic
+  title: Generic Reflection
   childs:
   - slug: reflection-generic-001
-    title: Class<T> và quan hệ giữa Class với đối tượng
-    status: ''
+    title: Class<T> and the Relationship Between Class and Instances
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1476,8 +1476,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: reflection-generic-002
-    title: Kiểm tra và chuyển kiểu bằng Class.cast, Class.asSubclass
-    status: ''
+    title: Type Checking and Casting with Class.cast and Class.asSubclass
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1485,8 +1485,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: reflection-generic-003
-    title: Đọc chữ ký generic của lớp cha và giao diện
-    status: ''
+    title: Inspecting Generic Superclass and Interface Signatures
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1494,8 +1494,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: reflection-generic-004
-    title: Đọc kiểu generic của trường, tham số và giá trị trả về
-    status: ''
+    title: Inspecting Generic Types of Fields, Parameters, and Return Values
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1503,8 +1503,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: reflection-generic-005
-    title: Vai trò của Type trong mô hình reflection
-    status: ''
+    title: Role of the Type Interface in the Reflection Model
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1512,8 +1512,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: reflection-generic-006
-    title: ParameterizedType và các đối số kiểu thực tế
-    status: ''
+    title: ParameterizedType and Actual Type Arguments
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1521,8 +1521,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: reflection-generic-007
-    title: TypeVariable và danh sách giới hạn
-    status: ''
+    title: TypeVariable and Type Bounds
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1530,8 +1530,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: reflection-generic-008
-    title: WildcardType và giới hạn trên, giới hạn dưới
-    status: ''
+    title: WildcardType and Upper/Lower Bounds
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1539,8 +1539,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: reflection-generic-009
-    title: GenericArrayType và kiểu phần tử generic
-    status: ''
+    title: GenericArrayType and Generic Component Types
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1548,8 +1548,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: reflection-generic-010
-    title: Phân biệt getType() với getGenericType()
-    status: ''
+    title: Distinguishing getType() from getGenericType()
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1557,8 +1557,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: reflection-generic-011
-    title: Nhận diện phương thức bridge, synthetic và varargs
-    status: ''
+    title: Identifying Bridge, Synthetic, and Varargs Methods
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1566,8 +1566,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: reflection-generic-012
-    title: Nhận diện lớp enum và danh sách hằng enum
-    status: ''
+    title: Identifying Enum Classes and Retrieving Enum Constants
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1575,8 +1575,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: reflection-generic-013
-    title: Giới hạn suy ra đối số kiểu của một đối tượng bất kỳ
-    status: ''
+    title: Limitations in Inferring Type Arguments of Arbitrary Instances
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1584,11 +1584,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: covariant-return-types
-  title: Kiểu trả về đồng biến
+  title: Covariant Return Types
   childs:
   - slug: covariant-return-types-001
-    title: Ghi đè phương thức với kiểu trả về tham chiếu cụ thể hơn
-    status: ''
+    title: Overriding Methods with More Specific Reference Return Types
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1596,8 +1596,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: covariant-return-types-002
-    title: Quan hệ kiểu con trong kiểu trả về của phương thức
-    status: ''
+    title: Subtyping Relationships in Method Return Types
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1605,8 +1605,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: covariant-return-types-003
-    title: Phân biệt ghi đè với nạp chồng
-    status: ''
+    title: Distinguishing Method Overriding from Overloading
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1614,8 +1614,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: covariant-return-types-004
-    title: Kiểu tĩnh và kiểu thực tế tại nơi gọi phương thức
-    status: ''
+    title: Static Type vs. Actual Runtime Type at Call Sites
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1623,8 +1623,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: covariant-return-types-005
-    title: Kết hợp kiểu trả về đồng biến với giao diện
-    status: ''
+    title: Combining Covariant Return Types with Interfaces
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1632,8 +1632,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: covariant-return-types-006
-    title: Kết hợp ghi đè generic và phương thức bridge
-    status: ''
+    title: Interaction Between Generic Overriding and Bridge Methods
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1641,8 +1641,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: covariant-return-types-007
-    title: Giới hạn đối với kiểu nguyên thủy và ngoại lệ khai báo
-    status: ''
+    title: Restrictions Regarding Primitive Types and Checked Exceptions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1650,8 +1650,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: covariant-return-types-008
-    title: Thiết kế API kế thừa dễ sử dụng bằng kiểu trả về phù hợp
-    status: ''
+    title: Designing Ergonomic Inheritance APIs with Narrowed Return Types
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1659,11 +1659,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: queues-priorityqueue
-  title: Queue và PriorityQueue
+  title: Queue and PriorityQueue
   childs:
   - slug: queues-priorityqueue-001
-    title: Hợp đồng Queue và các cách tổ chức thứ tự phần tử
-    status: ''
+    title: The Queue Contract and Element Ordering Strategies
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1671,8 +1671,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: queues-priorityqueue-002
-    title: Phân biệt add, offer và cách biểu diễn thất bại
-    status: ''
+    title: Distinguishing add from offer and Failure Semantics
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1680,8 +1680,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: queues-priorityqueue-003
-    title: Phân biệt remove, poll, element và peek
-    status: ''
+    title: Distinguishing remove, poll, element, and peek
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1689,8 +1689,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: queues-priorityqueue-004
-    title: Quy tắc null trong các triển khai Queue
-    status: ''
+    title: Null Element Rules Across Queue Implementations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1698,8 +1698,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: queues-priorityqueue-005
-    title: PriorityQueue và cấu trúc heap ưu tiên
-    status: ''
+    title: PriorityQueue and the Binary Heap Structure
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1707,8 +1707,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: queues-priorityqueue-006
-    title: Thứ tự tự nhiên và Comparator tùy chỉnh
-    status: ''
+    title: Natural Ordering vs. Custom Comparators
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1716,8 +1716,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: queues-priorityqueue-007
-    title: Thứ tự duyệt so với thứ tự lấy phần tử
-    status: ''
+    title: Iteration Order vs. Polling Order
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1725,8 +1725,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: queues-priorityqueue-008
-    title: Phần tử có cùng độ ưu tiên và tính ổn định
-    status: ''
+    title: Equal-Priority Elements and Ordering Stability
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1734,8 +1734,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: queues-priorityqueue-009
-    title: Độ phức tạp của thêm, lấy và tìm phần tử
-    status: ''
+    title: Time Complexity of Insertion, Polling, and Lookup
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1743,8 +1743,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: queues-priorityqueue-010
-    title: Rủi ro thay đổi khóa so sánh sau khi thêm phần tử
-    status: ''
+    title: Risks of Mutating Comparison Keys After Insertion
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1752,8 +1752,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: queues-priorityqueue-011
-    title: Giới hạn an toàn luồng của PriorityQueue
-    status: ''
+    title: Thread-Safety Limitations of PriorityQueue
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1761,8 +1761,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: queues-priorityqueue-012
-    title: Ứng dụng xử lý công việc theo mức ưu tiên
-    status: ''
+    title: Priority-Based Task Processing Use Cases
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1770,11 +1770,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: collection-utilities
-  title: Tiện ích collection
+  title: Collection and Array Utilities
   childs:
   - slug: collection-utilities-001
-    title: Phối hợp generics, boxing và for-each với collection
-    status: ''
+    title: Combining Generics, Boxing, and for-each with Collections
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1782,8 +1782,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: collection-utilities-002
-    title: Arrays.toString và Arrays.deepToString
-    status: ''
+    title: Arrays.toString and Arrays.deepToString
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1791,8 +1791,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: collection-utilities-003
-    title: Arrays.hashCode và Arrays.deepHashCode
-    status: ''
+    title: Arrays.hashCode and Arrays.deepHashCode
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1800,8 +1800,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: collection-utilities-004
-    title: Arrays.equals và Arrays.deepEquals
-    status: ''
+    title: Arrays.equals and Arrays.deepEquals
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1809,8 +1809,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: collection-utilities-005
-    title: Phân biệt so sánh nội dung mảng một chiều và mảng lồng nhau
-    status: ''
+    title: Comparing Single-Dimensional vs. Nested Arrays
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1818,8 +1818,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: collection-utilities-006
-    title: Collections.addAll với tham số varargs
-    status: ''
+    title: Collections.addAll with Varargs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1827,8 +1827,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: collection-utilities-007
-    title: Collections.frequency để đếm phần tử theo equals
-    status: ''
+    title: Counting Equal Elements with Collections.frequency
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1836,8 +1836,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: collection-utilities-008
-    title: Collections.disjoint để kiểm tra hai tập dữ liệu
-    status: ''
+    title: Checking Disjoint Collections with Collections.disjoint
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1845,8 +1845,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: collection-utilities-009
-    title: Comparator đảo thứ tự bằng Collections.reverseOrder
-    status: ''
+    title: Reversing Comparators with Collections.reverseOrder
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1854,8 +1854,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: collection-utilities-010
-    title: Kiểu an toàn động với Collections.checkedCollection và các biến thể
-    status: ''
+    title: Dynamic Type Safety with Collections.checkedCollection Wrappers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1863,8 +1863,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: collection-utilities-011
-    title: Giới hạn của lớp bọc khi collection gốc vẫn có thể bị sửa trực tiếp
-    status: ''
+    title: Wrapper Limitations When the Backing Collection Remains Directly Mutable
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1872,11 +1872,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: java-memory-model
-  title: Mô hình bộ nhớ
+  title: Java Memory Model
   childs:
   - slug: java-memory-model-001
-    title: Tính nguyên tử, tính hiển thị và thứ tự thực thi giữa các luồng
-    status: ''
+    title: Atomicity, Visibility, and Execution Ordering Across Threads
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1884,8 +1884,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-memory-model-002
-    title: Tranh chấp dữ liệu và điều kiện tranh chấp
-    status: ''
+    title: Data Races vs. Race Conditions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1893,8 +1893,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-memory-model-003
-    title: Thứ tự happens-before trong Java Memory Model
-    status: ''
+    title: The happens-before Ordering in the Java Memory Model
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1902,8 +1902,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-memory-model-004
-    title: Quan hệ happens-before của khóa monitor
-    status: ''
+    title: Monitor Lock happens-before Guarantees
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1911,8 +1911,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-memory-model-005
-    title: Ngữ nghĩa ghi và đọc trường volatile
-    status: ''
+    title: Read and Write Semantics of volatile Fields
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1920,8 +1920,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-memory-model-006
-    title: Giới hạn của volatile với thao tác đọc sửa ghi
-    status: ''
+    title: Limitations of volatile for Read-Modify-Write Operations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1929,8 +1929,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-memory-model-007
-    title: Ngữ nghĩa trường final sau khi hàm tạo hoàn tất
-    status: ''
+    title: Final Field Semantics After Constructor Completion
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1938,8 +1938,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-memory-model-008
-    title: Rủi ro làm lộ this trong quá trình khởi tạo
-    status: ''
+    title: Risks of Escaping this During Construction
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1947,8 +1947,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-memory-model-009
-    title: Công bố đối tượng an toàn bằng các cơ chế đồng bộ
-    status: ''
+    title: Safe Object Publication Using Synchronization Mechanisms
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1956,8 +1956,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-memory-model-010
-    title: Quan hệ bộ nhớ khi bắt đầu và chờ kết thúc luồng
-    status: ''
+    title: Memory Visibility on Thread Start and Join
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1965,8 +1965,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-memory-model-011
-    title: Tính bắc cầu của happens-before
-    status: ''
+    title: Transitivity of happens-before
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1974,8 +1974,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-memory-model-012
-    title: Quan hệ bộ nhớ do executor, future và collection đồng thời cung cấp
-    status: ''
+    title: Memory Guarantees Provided by Executors, Futures, and Concurrent Collections
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1983,8 +1983,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-memory-model-013
-    title: Kiểm chứng giả định đồng thời thay cho dựa vào độ trễ hoặc thứ tự log
-    status: ''
+    title: Verifying Concurrency Assumptions Instead of Relying on Delays or Log Order
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1992,11 +1992,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: executor
-  title: Executor
+  title: Executors
   childs:
   - slug: executor-001
-    title: Tách tác vụ khỏi cơ chế thực thi bằng Executor
-    status: ''
+    title: Decoupling Task Submission from Execution with Executor
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2004,8 +2004,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: executor-002
-    title: Phân biệt Runnable và Callable
-    status: ''
+    title: Distinguishing Runnable from Callable
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2013,8 +2013,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: executor-003
-    title: ExecutorService và vòng đời bộ thực thi
-    status: ''
+    title: ExecutorService and Executor Lifecycle
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2022,8 +2022,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: executor-004
-    title: execute so với submit
-    status: ''
+    title: execute vs. submit
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2031,8 +2031,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: executor-005
-    title: Các bộ thực thi tạo bởi Executors
-    status: ''
+    title: Factory Executors Provided by Executors
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2040,8 +2040,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: executor-006
-    title: Đặc điểm bộ thực thi một luồng và số luồng cố định
-    status: ''
+    title: Single-Thread and Fixed-Thread-Pool Executor Characteristics
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2049,8 +2049,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: executor-007
-    title: Đặc điểm bộ thực thi tái sử dụng luồng theo nhu cầu
-    status: ''
+    title: Cached Thread Pool Characteristics and On-Demand Thread Reuse
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2058,8 +2058,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: executor-008
-    title: Giới hạn hàng đợi hoặc số luồng khi chọn cấu hình
-    status: ''
+    title: Queue and Thread Bounds When Choosing Pool Configurations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2067,8 +2067,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: executor-009
-    title: ThreadFactory và việc đặt tên luồng
-    status: ''
+    title: ThreadFactory and Custom Thread Naming
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2076,8 +2076,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: executor-010
-    title: shutdown, shutdownNow và awaitTermination
-    status: ''
+    title: shutdown, shutdownNow, and awaitTermination
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2085,8 +2085,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: executor-011
-    title: Tác vụ chưa chạy và tác vụ đang chạy khi dừng bộ thực thi
-    status: ''
+    title: Queued vs. Running Tasks During Executor Shutdown
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2094,8 +2094,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: executor-012
-    title: Quyền sở hữu và trách nhiệm đóng vòng đời ExecutorService
-    status: ''
+    title: Ownership and Responsibility for Closing ExecutorService
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2103,11 +2103,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: callable-va-future
-  title: Callable và Future
+  title: Callable and Future
   childs:
   - slug: callable-va-future-001
-    title: Callable<V>, giá trị trả về và ngoại lệ của tác vụ
-    status: ''
+    title: Callable<V>, Return Values, and Checked Exceptions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2115,8 +2115,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: callable-va-future-002
-    title: Future và cách theo dõi kết quả bất đồng bộ
-    status: ''
+    title: Future and Tracking Asynchronous Results
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2124,8 +2124,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: callable-va-future-003
-    title: Chờ kết quả bằng get và get có thời hạn
-    status: ''
+    title: Waiting for Results with get and Timed get
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2133,8 +2133,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: callable-va-future-004
-    title: ExecutionException và truy nguyên lỗi gốc
-    status: ''
+    title: ExecutionException and Unwrapping the Root Cause
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2142,8 +2142,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: callable-va-future-005
-    title: InterruptedException và xử lý tín hiệu ngắt
-    status: ''
+    title: InterruptedException and Handling Thread Interruption
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2151,8 +2151,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: callable-va-future-006
-    title: TimeoutException và phân biệt hết hạn chờ với hủy tác vụ
-    status: ''
+    title: TimeoutException and Distinguishing Wait Timeouts from Cancellation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2160,8 +2160,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: callable-va-future-007
-    title: cancel, isCancelled và isDone
-    status: ''
+    title: cancel, isCancelled, and isDone
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2169,8 +2169,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: callable-va-future-008
-    title: Giới hạn dừng tác vụ bằng yêu cầu ngắt
-    status: ''
+    title: Limitations of Cooperative Task Cancellation via Interruption
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2178,8 +2178,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: callable-va-future-009
-    title: FutureTask kết hợp Runnable với Future
-    status: ''
+    title: FutureTask Combining Runnable and Future
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2187,8 +2187,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: callable-va-future-010
-    title: invokeAll và chờ một nhóm kết quả
-    status: ''
+    title: invokeAll and Waiting for a Batch of Tasks
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2196,8 +2196,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: callable-va-future-011
-    title: invokeAny và lựa chọn một kết quả thành công
-    status: ''
+    title: invokeAny and Obtaining the First Successful Result
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2205,8 +2205,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: callable-va-future-012
-    title: ExecutorCompletionService và thu kết quả theo thứ tự hoàn tất
-    status: ''
+    title: ExecutorCompletionService and Collecting Results in Completion Order
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2214,8 +2214,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: callable-va-future-013
-    title: Quan hệ bộ nhớ sau khi Future.get hoàn tất
-    status: ''
+    title: Memory Visibility Guarantees After Future.get Completes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2226,8 +2226,8 @@ menu:
   title: ThreadPoolExecutor
   childs:
   - slug: thread-pool-executor-001
-    title: Các thành phần của bộ luồng thực thi
-    status: ''
+    title: Core Components of a Thread Pool
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2235,8 +2235,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: thread-pool-executor-002
-    title: corePoolSize, maximumPoolSize và quy tắc nhận tác vụ
-    status: ''
+    title: corePoolSize, maximumPoolSize, and Task Acceptance Rules
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2244,8 +2244,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: thread-pool-executor-003
-    title: Vai trò của workQueue trong quyết định tạo luồng
-    status: ''
+    title: Role of workQueue in Thread Creation Decisions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2253,8 +2253,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: thread-pool-executor-004
-    title: Hàng đợi có giới hạn, không giới hạn và SynchronousQueue
-    status: ''
+    title: Bounded Queues, Unbounded Queues, and SynchronousQueue
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2262,8 +2262,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: thread-pool-executor-005
-    title: keepAliveTime và vòng đời luồng nhàn rỗi
-    status: ''
+    title: keepAliveTime and Idle Thread Lifecycle
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2271,8 +2271,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: thread-pool-executor-006
-    title: ThreadFactory trong bộ luồng tùy chỉnh
-    status: ''
+    title: ThreadFactory in Custom Thread Pools
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2280,8 +2280,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: thread-pool-executor-007
-    title: RejectedExecutionHandler và tình huống từ chối tác vụ
-    status: ''
+    title: RejectedExecutionHandler and Task Rejection Scenarios
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2289,8 +2289,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: thread-pool-executor-008
-    title: AbortPolicy, CallerRunsPolicy và các chính sách loại bỏ
-    status: ''
+    title: AbortPolicy, CallerRunsPolicy, and Discard Policies
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2298,8 +2298,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: thread-pool-executor-009
-    title: Ảnh hưởng của việc loại bỏ tác vụ đến Future và bên chờ kết quả
-    status: ''
+    title: Impact of Discard Policies on Futures and Waiting Callers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2307,8 +2307,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: thread-pool-executor-010
-    title: Giới hạn tài nguyên và kiểm soát tốc độ nhận việc
-    status: ''
+    title: Resource Limits and Backpressure Control
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2316,8 +2316,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: thread-pool-executor-011
-    title: Ngoại lệ của tác vụ qua execute và submit
-    status: ''
+    title: Task Exception Handling in execute vs. submit
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2325,8 +2325,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: thread-pool-executor-012
-    title: Các điểm mở rộng beforeExecute, afterExecute và terminated
-    status: ''
+    title: 'Extension Hooks: beforeExecute, afterExecute, and terminated'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2334,8 +2334,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: thread-pool-executor-013
-    title: Chỉ số số luồng, số tác vụ hoạt động và hàng đợi
-    status: ''
+    title: Monitoring Pool Size, Active Count, and Queue Metrics
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2343,8 +2343,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: thread-pool-executor-014
-    title: Nguy cơ cạn luồng do tác vụ phụ thuộc lẫn nhau
-    status: ''
+    title: Thread Starvation Deadlock from Interdependent Tasks
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2352,8 +2352,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: thread-pool-executor-015
-    title: Lựa chọn kích thước bộ luồng theo đặc tính tải
-    status: ''
+    title: Sizing Thread Pools Based on Workload Characteristics
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2361,11 +2361,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: task-scheduling
-  title: Lập lịch tác vụ
+  title: Task Scheduling
   childs:
   - slug: task-scheduling-001
-    title: ScheduledExecutorService và tác vụ chạy sau độ trễ
-    status: ''
+    title: ScheduledExecutorService and Delayed Task Execution
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2373,8 +2373,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: task-scheduling-002
-    title: Lập lịch một lần với Runnable hoặc Callable
-    status: ''
+    title: One-Shot Scheduling with Runnable or Callable
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2382,8 +2382,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: task-scheduling-003
-    title: scheduleAtFixedRate và chu kỳ tính từ mốc dự kiến
-    status: ''
+    title: scheduleAtFixedRate and Fixed-Rate Period Calculation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2391,8 +2391,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: task-scheduling-004
-    title: scheduleWithFixedDelay và khoảng nghỉ sau khi hoàn tất
-    status: ''
+    title: scheduleWithFixedDelay and Post-Completion Delay
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2400,8 +2400,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: task-scheduling-005
-    title: Tác vụ chạy lâu hơn chu kỳ và giới hạn chồng lặp
-    status: ''
+    title: Tasks Exceeding Their Period and Non-Overlapping Execution
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2409,8 +2409,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: task-scheduling-006
-    title: Ảnh hưởng của ngoại lệ đến các lần chạy tiếp theo
-    status: ''
+    title: Impact of Uncaught Exceptions on Subsequent Scheduled Runs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2418,8 +2418,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: task-scheduling-007
-    title: ScheduledFuture và điều khiển hủy lịch
-    status: ''
+    title: ScheduledFuture and Canceling Scheduled Tasks
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2427,8 +2427,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: task-scheduling-008
-    title: TimeUnit và biểu diễn đơn vị thời gian
-    status: ''
+    title: TimeUnit and Time Duration Representation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2436,8 +2436,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: task-scheduling-009
-    title: Giới hạn chính xác của lịch chạy và hệ điều hành
-    status: ''
+    title: Scheduling Precision Limits and OS Timer Behavior
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2445,8 +2445,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: task-scheduling-010
-    title: Vòng đời ScheduledThreadPoolExecutor khi ứng dụng dừng
-    status: ''
+    title: ScheduledThreadPoolExecutor Lifecycle During Application Shutdown
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2454,8 +2454,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: task-scheduling-011
-    title: Phân biệt lịch theo khoảng thời gian với lịch theo ngày giờ nghiệp vụ
-    status: ''
+    title: Distinguishing Interval-Based Scheduling from Calendar Scheduling
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2466,8 +2466,8 @@ menu:
   title: BlockingQueue
   childs:
   - slug: blocking-queue-001
-    title: BlockingQueue trong mô hình bên sản xuất và bên tiêu thụ
-    status: ''
+    title: BlockingQueue in the Producer-Consumer Pattern
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2475,8 +2475,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: blocking-queue-002
-    title: So sánh add, offer, put và offer có thời hạn
-    status: ''
+    title: Comparing add, offer, put, and Timed offer
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2484,8 +2484,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: blocking-queue-003
-    title: So sánh remove, poll, take và poll có thời hạn
-    status: ''
+    title: Comparing remove, poll, take, and Timed poll
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2493,8 +2493,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: blocking-queue-004
-    title: Ngắt luồng đang chờ và quản lý thời hạn
-    status: ''
+    title: Interrupting Blocked Threads and Timeout Handling
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2502,8 +2502,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: blocking-queue-005
-    title: ArrayBlockingQueue và dung lượng cố định
-    status: ''
+    title: ArrayBlockingQueue and Fixed-Capacity Ring Buffers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2511,8 +2511,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: blocking-queue-006
-    title: LinkedBlockingQueue và lựa chọn giới hạn dung lượng
-    status: ''
+    title: LinkedBlockingQueue and Capacity Bounding Choices
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2520,8 +2520,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: blocking-queue-007
-    title: PriorityBlockingQueue và thứ tự ưu tiên
-    status: ''
+    title: PriorityBlockingQueue and Priority Ordering
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2529,8 +2529,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: blocking-queue-008
-    title: DelayQueue, Delayed và thời điểm phần tử được lấy
-    status: ''
+    title: DelayQueue, Delayed, and Element Expiration Timing
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2538,8 +2538,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: blocking-queue-009
-    title: SynchronousQueue và chuyển giao trực tiếp
-    status: ''
+    title: SynchronousQueue and Direct Thread-to-Thread Handoff
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2547,8 +2547,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: blocking-queue-010
-    title: drainTo và xử lý theo lô
-    status: ''
+    title: drainTo and Batch Processing
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2556,8 +2556,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: blocking-queue-011
-    title: Quy tắc null và tín hiệu kết thúc xử lý
-    status: ''
+    title: Null Prohibition and Poison-Pill Shutdown Signals
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2565,8 +2565,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: blocking-queue-012
-    title: Điều phối dừng khi có nhiều luồng sản xuất hoặc tiêu thụ
-    status: ''
+    title: Coordinating Shutdown with Multiple Producers or Consumers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2574,8 +2574,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: blocking-queue-013
-    title: Quan hệ bộ nhớ khi chuyển dữ liệu qua hàng đợi
-    status: ''
+    title: Memory Visibility Guarantees When Passing Elements via Queues
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2583,8 +2583,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: blocking-queue-014
-    title: Lựa chọn hàng đợi theo thứ tự, dung lượng và chiến lược chờ
-    status: ''
+    title: Choosing a Queue by Ordering, Capacity, and Waiting Strategy
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2592,11 +2592,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: concurrent-collections
-  title: Collection đồng thời
+  title: Concurrent Collections
   childs:
   - slug: concurrent-collections-001
-    title: ConcurrentMap và các thao tác cập nhật nguyên tử
-    status: ''
+    title: ConcurrentMap and Atomic Update Operations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2604,8 +2604,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: concurrent-collections-002
-    title: ConcurrentHashMap trong truy cập nhiều luồng
-    status: ''
+    title: ConcurrentHashMap Under Multi-Threaded Access
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2613,8 +2613,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: concurrent-collections-003
-    title: putIfAbsent, replace và remove có điều kiện
-    status: ''
+    title: Conditional putIfAbsent, replace, and remove
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2622,8 +2622,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: concurrent-collections-004
-    title: Phân biệt thao tác đơn nguyên tử với chuỗi thao tác ghép
-    status: ''
+    title: Single Atomic Operations vs. Compound Check-Then-Act Sequences
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2631,8 +2631,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: concurrent-collections-005
-    title: Quy tắc null của ConcurrentHashMap
-    status: ''
+    title: Null Key and Value Restrictions in ConcurrentHashMap
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2640,8 +2640,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: concurrent-collections-006
-    title: Iterator nhất quán yếu và giới hạn ảnh chụp trạng thái
-    status: ''
+    title: Weakly Consistent Iterators and Snapshot Limitations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2649,8 +2649,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: concurrent-collections-007
-    title: ConcurrentLinkedQueue và hàng đợi không chặn
-    status: ''
+    title: ConcurrentLinkedQueue and Non-Blocking Queues
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2658,8 +2658,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: concurrent-collections-008
-    title: CopyOnWriteArrayList và chi phí sao chép khi ghi
-    status: ''
+    title: CopyOnWriteArrayList and Write-Time Copying Overhead
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2667,8 +2667,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: concurrent-collections-009
-    title: CopyOnWriteArraySet và trường hợp tập ít thay đổi
-    status: ''
+    title: CopyOnWriteArraySet for Rarely Modified Sets
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2676,8 +2676,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: concurrent-collections-010
-    title: Iterator ảnh chụp của collection copy-on-write
-    status: ''
+    title: Snapshot Iterators in Copy-on-Write Collections
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2685,8 +2685,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: concurrent-collections-011
-    title: Tính an toàn của đối tượng phần tử bên trong collection
-    status: ''
+    title: Thread Safety of Elements Stored Inside Concurrent Collections
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2694,8 +2694,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: concurrent-collections-012
-    title: Chọn collection theo tỷ lệ đọc ghi và yêu cầu thứ tự
-    status: ''
+    title: Selecting Concurrent Collections by Read/Write Ratio and Ordering
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2703,8 +2703,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: concurrent-collections-013
-    title: Quan hệ công bố dữ liệu khi đưa phần tử vào collection đồng thời
-    status: ''
+    title: Safe Publication When Inserting Elements into Concurrent Collections
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2712,11 +2712,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: lock-va-condition
-  title: Lock và Condition
+  title: Lock and Condition
   childs:
   - slug: lock-va-condition-001
-    title: Lock và khác biệt về khả năng điều khiển so với synchronized
-    status: ''
+    title: 'Lock vs. synchronized: Explicit Control Differences'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2724,8 +2724,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: lock-va-condition-002
-    title: ReentrantLock và tính tái nhập
-    status: ''
+    title: ReentrantLock and Reentrancy Semantics
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2733,8 +2733,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: lock-va-condition-003
-    title: Khóa và mở khóa an toàn với try, finally
-    status: ''
+    title: Safe Locking and Unlocking with try-finally
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2742,8 +2742,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: lock-va-condition-004
-    title: tryLock và thao tác thử khóa có thời hạn
-    status: ''
+    title: tryLock and Timed Lock Acquisition
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2751,8 +2751,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: lock-va-condition-005
-    title: lockInterruptibly và chờ khóa có thể bị ngắt
-    status: ''
+    title: lockInterruptibly and Interruptible Lock Waiting
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2760,8 +2760,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: lock-va-condition-006
-    title: Chính sách công bằng và giới hạn bảo đảm lập lịch
-    status: ''
+    title: Fairness Policies and Scheduling Guarantee Limits
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2769,8 +2769,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: lock-va-condition-007
-    title: Condition và hàng đợi chờ theo điều kiện
-    status: ''
+    title: Condition Objects and Per-Condition Wait Queues
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2778,8 +2778,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: lock-va-condition-008
-    title: await, signal và signalAll
-    status: ''
+    title: await, signal, and signalAll
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2787,8 +2787,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: lock-va-condition-009
-    title: Nhả khóa khi await và giành lại khóa trước khi tiếp tục
-    status: ''
+    title: Releasing the Lock on await and Reacquiring Before Resuming
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2796,8 +2796,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: lock-va-condition-010
-    title: Đánh thức giả và kiểm tra điều kiện trong vòng lặp
-    status: ''
+    title: Spurious Wakeups and Checking Conditions in a Loop
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2805,8 +2805,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: lock-va-condition-011
-    title: Nhiều Condition dùng chung một Lock
-    status: ''
+    title: Multiple Condition Instances Sharing One Lock
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2814,8 +2814,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: lock-va-condition-012
-    title: Phối hợp thứ tự khóa để phòng tránh deadlock
-    status: ''
+    title: Lock Ordering Strategies to Prevent Deadlock
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2823,8 +2823,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: lock-va-condition-013
-    title: Tài liệu hóa dữ liệu và điều kiện được từng khóa bảo vệ
-    status: ''
+    title: Documenting State and Invariants Guarded by Each Lock
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2835,8 +2835,8 @@ menu:
   title: ReadWriteLock
   childs:
   - slug: read-write-lock-001
-    title: Mục đích tách khóa đọc và khóa ghi
-    status: ''
+    title: Purpose of Separating Read and Write Locks
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2844,8 +2844,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: read-write-lock-002
-    title: ReentrantReadWriteLock và khả năng đọc đồng thời
-    status: ''
+    title: ReentrantReadWriteLock and Concurrent Read Access
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2853,8 +2853,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: read-write-lock-003
-    title: Quy tắc độc quyền của khóa ghi
-    status: ''
+    title: Exclusivity Rules for the Write Lock
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2862,8 +2862,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: read-write-lock-004
-    title: Tính tái nhập của khóa đọc và khóa ghi
-    status: ''
+    title: Reentrancy of Read and Write Locks
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2871,8 +2871,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: read-write-lock-005
-    title: Chính sách công bằng và nguy cơ chờ lâu
-    status: ''
+    title: Fairness Policies and Writer/Reader Starvation Risks
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2880,8 +2880,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: read-write-lock-006
-    title: Hạ cấp từ khóa ghi sang khóa đọc
-    status: ''
+    title: Downgrading from a Write Lock to a Read Lock
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2889,8 +2889,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: read-write-lock-007
-    title: Giới hạn nâng cấp từ khóa đọc sang khóa ghi
-    status: ''
+    title: Why Upgrading a Read Lock to a Write Lock Is Disallowed
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2898,8 +2898,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: read-write-lock-008
-    title: Condition gắn với khóa ghi
-    status: ''
+    title: Condition Support on the Write Lock
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2907,8 +2907,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: read-write-lock-009
-    title: Đo chi phí khóa trước khi chọn ReadWriteLock
-    status: ''
+    title: Benchmarking Lock Overhead Before Choosing ReadWriteLock
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2916,8 +2916,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: read-write-lock-010
-    title: Bảo vệ dữ liệu dùng chung trong bộ nhớ đệm đọc nhiều
-    status: ''
+    title: Protecting Shared Data in Read-Heavy Caches
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2925,11 +2925,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: atomic-variables
-  title: Biến nguyên tử
+  title: Atomic Variables
   childs:
   - slug: atomic-variables-001
-    title: Biến nguyên tử và thao tác đọc sửa ghi
-    status: ''
+    title: Atomic Variables and Read-Modify-Write Operations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2937,8 +2937,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: atomic-variables-002
-    title: AtomicBoolean, AtomicInteger và AtomicLong
-    status: ''
+    title: AtomicBoolean, AtomicInteger, and AtomicLong
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2946,8 +2946,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: atomic-variables-003
-    title: AtomicReference và cập nhật tham chiếu
-    status: ''
+    title: AtomicReference and Atomic Reference Updates
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2955,8 +2955,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: atomic-variables-004
-    title: get, set, getAndSet và compareAndSet
-    status: ''
+    title: get, set, getAndSet, and compareAndSet
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2964,8 +2964,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: atomic-variables-005
-    title: Phân biệt incrementAndGet với getAndIncrement
-    status: ''
+    title: Distinguishing incrementAndGet from getAndIncrement
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2973,8 +2973,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: atomic-variables-006
-    title: Vòng lặp compare-and-set và việc tính lại khi tranh chấp
-    status: ''
+    title: Compare-and-Set Loops and Recomputing Under Contention
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2982,8 +2982,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: atomic-variables-007
-    title: AtomicIntegerArray, AtomicLongArray và AtomicReferenceArray
-    status: ''
+    title: AtomicIntegerArray, AtomicLongArray, and AtomicReferenceArray
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2991,8 +2991,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: atomic-variables-008
-    title: Tính nguyên tử từng phần tử so với toàn bộ mảng
-    status: ''
+    title: Per-Element Atomicity vs. Whole-Array Atomicity
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3000,8 +3000,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: atomic-variables-009
-    title: Vấn đề ABA khi so sánh giá trị tham chiếu
-    status: ''
+    title: The ABA Problem in Reference Comparisons
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3009,8 +3009,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: atomic-variables-010
-    title: AtomicStampedReference và AtomicMarkableReference
-    status: ''
+    title: AtomicStampedReference and AtomicMarkableReference
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3018,8 +3018,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: atomic-variables-011
-    title: Giới hạn của biến nguyên tử với bất biến gồm nhiều trường
-    status: ''
+    title: Limitations of Atomics for Multi-Field Invariants
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3027,8 +3027,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: atomic-variables-012
-    title: Tác động của tranh chấp và vòng lặp thử lại lên hiệu năng
-    status: ''
+    title: Performance Impact of High Contention and CAS Retry Loops
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3036,8 +3036,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: atomic-variables-013
-    title: Lựa chọn khóa hoặc biến nguyên tử theo phạm vi cập nhật
-    status: ''
+    title: Choosing Between Locks and Atomics by Update Scope
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3045,11 +3045,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: task-coordination
-  title: Phối hợp tác vụ
+  title: Synchronizers and Task Coordination
   childs:
   - slug: task-coordination-001
-    title: Phân biệt đợi hoàn tất, giới hạn truy cập và hội tụ theo chặng
-    status: ''
+    title: Distinguishing Completion Latches, Permits, and Phased Barriers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3057,8 +3057,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: task-coordination-002
-    title: CountDownLatch và bộ đếm hoàn tất một lần
-    status: ''
+    title: CountDownLatch and One-Shot Completion Counters
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3066,8 +3066,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: task-coordination-003
-    title: await, countDown và quan hệ bộ nhớ của latch
-    status: ''
+    title: await, countDown, and Latch Memory Guarantees
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3075,8 +3075,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: task-coordination-004
-    title: CyclicBarrier và điểm hội tụ có thể tái sử dụng
-    status: ''
+    title: CyclicBarrier and Reusable Rendezvous Points
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3084,8 +3084,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: task-coordination-005
-    title: Hành động tại barrier và hoàn tất một chặng
-    status: ''
+    title: Barrier Actions and Phase Completion
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3093,8 +3093,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: task-coordination-006
-    title: BrokenBarrierException, ngắt luồng và hết hạn chờ
-    status: ''
+    title: BrokenBarrierException, Interruption, and Timeouts
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3102,8 +3102,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: task-coordination-007
-    title: Semaphore và số giấy phép truy cập tài nguyên
-    status: ''
+    title: Semaphore and Resource Access Permits
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3111,8 +3111,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: task-coordination-008
-    title: acquire, tryAcquire, release và cân bằng giấy phép
-    status: ''
+    title: acquire, tryAcquire, release, and Permit Balancing
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3120,8 +3120,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: task-coordination-009
-    title: Chính sách công bằng của Semaphore
-    status: ''
+    title: Semaphore Fairness Policies
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3129,8 +3129,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: task-coordination-010
-    title: Exchanger và trao đổi dữ liệu giữa hai tác vụ
-    status: ''
+    title: Exchanger and Bidirectional Data Handoff Between Two Threads
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3138,8 +3138,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: task-coordination-011
-    title: Chờ có thời hạn để tránh phụ thuộc vô hạn
-    status: ''
+    title: Bounded Waits to Prevent Indefinite Blocking
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3147,8 +3147,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: task-coordination-012
-    title: Lựa chọn công cụ phối hợp theo quan hệ giữa các tác vụ
-    status: ''
+    title: Selecting Coordination Utilities Based on Task Relationships
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3156,8 +3156,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: task-coordination-013
-    title: Thiết kế đường dừng và đường lỗi cho nhóm tác vụ
-    status: ''
+    title: Designing Cancellation and Failure Paths for Task Groups
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3165,11 +3165,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: aqs-va-lock-support
-  title: AQS và LockSupport
+  title: AQS and LockSupport
   childs:
   - slug: aqs-va-lock-support-001
-    title: Vai trò của AbstractQueuedSynchronizer trong công cụ đồng bộ
-    status: ''
+    title: Role of AbstractQueuedSynchronizer in Java Synchronizers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3177,8 +3177,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: aqs-va-lock-support-002
-    title: Trạng thái đồng bộ và cơ chế xếp hàng chờ
-    status: ''
+    title: Synchronization State and FIFO Wait Queues
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3186,8 +3186,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: aqs-va-lock-support-003
-    title: Chế độ chiếm hữu độc quyền và chia sẻ
-    status: ''
+    title: Exclusive and Shared Acquisition Modes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3195,8 +3195,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: aqs-va-lock-support-004
-    title: Các điểm mở rộng tryAcquire, tryRelease và biến thể shared
-    status: ''
+    title: 'Template Methods: tryAcquire, tryRelease, and Shared Variants'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3204,8 +3204,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: aqs-va-lock-support-005
-    title: Quản lý chủ sở hữu khi xây dựng bộ đồng bộ độc quyền
-    status: ''
+    title: Tracking Exclusive Ownership in Custom Synchronizers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3213,8 +3213,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: aqs-va-lock-support-006
-    title: ConditionObject và điều kiện hỗ trợ của bộ đồng bộ
-    status: ''
+    title: ConditionObject and Synchronizer Condition Support
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3222,8 +3222,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: aqs-va-lock-support-007
-    title: LockSupport.park, unpark và giấy phép cho luồng
-    status: ''
+    title: LockSupport.park, unpark, and Per-Thread Permits
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3231,8 +3231,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: aqs-va-lock-support-008
-    title: Giấy phép không tích lũy và khả năng unpark trước park
-    status: ''
+    title: Non-Cumulative Permits and Calling unpark Before park
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3240,8 +3240,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: aqs-va-lock-support-009
-    title: Đánh thức giả, tín hiệu ngắt và kiểm tra điều kiện
-    status: ''
+    title: Spurious Wakeups, Interrupts, and Re-Checking Conditions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3249,8 +3249,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: aqs-va-lock-support-010
-    title: Ranh giới giữa sử dụng công cụ có sẵn và tự xây bộ đồng bộ
-    status: ''
+    title: When to Use Built-In Synchronizers vs. Writing Custom Ones
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3258,8 +3258,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: aqs-va-lock-support-011
-    title: Kiểm tra hợp đồng bộ nhớ, tiến triển và hủy chờ
-    status: ''
+    title: Verifying Memory Contracts, Liveness, and Wait Cancellation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3267,11 +3267,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: thread-diagnostics
-  title: Chẩn đoán luồng
+  title: Thread Diagnostics
   childs:
   - slug: thread-diagnostics-001
-    title: Thread.State và các trạng thái vòng đời luồng
-    status: ''
+    title: Thread.State and Thread Lifecycle States
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3279,8 +3279,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: thread-diagnostics-002
-    title: Phân biệt BLOCKED, WAITING và TIMED_WAITING
-    status: ''
+    title: Distinguishing BLOCKED, WAITING, and TIMED_WAITING
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3288,8 +3288,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: thread-diagnostics-003
-    title: Giới hạn của ảnh chụp trạng thái tại một thời điểm
-    status: ''
+    title: Limitations of Point-in-Time Thread State Snapshots
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3297,8 +3297,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: thread-diagnostics-004
-    title: Đọc stack trace của luồng để xác định vị trí chờ
-    status: ''
+    title: Reading Thread Stack Traces to Locate Blocking Points
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3306,8 +3306,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: thread-diagnostics-005
-    title: Thread.getStackTrace và Thread.getAllStackTraces
-    status: ''
+    title: Thread.getStackTrace and Thread.getAllStackTraces
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3315,8 +3315,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: thread-diagnostics-006
-    title: UncaughtExceptionHandler của luồng và bộ xử lý mặc định
-    status: ''
+    title: Thread.UncaughtExceptionHandler and Default Exception Handling
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3324,8 +3324,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: thread-diagnostics-007
-    title: Phân biệt lỗi không được bắt với lỗi được giữ trong Future
-    status: ''
+    title: Distinguishing Uncaught Thread Exceptions from Future Failures
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3333,8 +3333,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: thread-diagnostics-008
-    title: Đặt tên luồng để theo dõi tác vụ và bộ thực thi
-    status: ''
+    title: Naming Threads to Trace Tasks and Executors
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3342,8 +3342,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: thread-diagnostics-009
-    title: Nhận diện deadlock, chờ lâu và cạn luồng
-    status: ''
+    title: Diagnosing Deadlocks, Contention, and Thread Starvation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3351,8 +3351,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: thread-diagnostics-010
-    title: Phối hợp trạng thái luồng với số liệu hàng đợi và khóa
-    status: ''
+    title: Correlating Thread States with Queue and Lock Metrics
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3360,8 +3360,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: thread-diagnostics-011
-    title: Kiểm thử dừng tác vụ bằng tín hiệu ngắt
-    status: ''
+    title: Testing Task Shutdown via Interruption
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3369,11 +3369,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: formatter-va-printf
-  title: Formatter và printf
+  title: Formatter and printf
   childs:
   - slug: formatter-va-printf-001
-    title: Cấu trúc chuỗi định dạng và chỉ định chuyển đổi
-    status: ''
+    title: Format String Syntax and Conversion Specifiers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3381,8 +3381,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: formatter-va-printf-002
-    title: String.format, PrintStream.printf và Formatter
-    status: ''
+    title: String.format, PrintStream.printf, and Formatter
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3390,8 +3390,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: formatter-va-printf-003
-    title: Chỉ số đối số và tái sử dụng đối số
-    status: ''
+    title: Argument Indices and Reusing Arguments
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3399,8 +3399,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: formatter-va-printf-004
-    title: Độ rộng, độ chính xác và căn lề
-    status: ''
+    title: Field Width, Precision, and Alignment
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3408,8 +3408,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: formatter-va-printf-005
-    title: Các cờ định dạng số và chuỗi
-    status: ''
+    title: Numeric and String Format Flags
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3417,8 +3417,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: formatter-va-printf-006
-    title: Định dạng số nguyên, số thực và BigDecimal
-    status: ''
+    title: Formatting Integers, Floating-Point Numbers, and BigDecimal
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3426,8 +3426,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: formatter-va-printf-007
-    title: Định dạng boolean, ký tự và chuỗi
-    status: ''
+    title: Formatting Booleans, Characters, and Strings
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3435,8 +3435,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: formatter-va-printf-008
-    title: Locale và dấu phân cách số
-    status: ''
+    title: Locale Effects and Grouping Separators
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3444,8 +3444,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: formatter-va-printf-009
-    title: Xuống dòng bằng %n và dấu phần trăm theo nghĩa đen
-    status: ''
+    title: Platform Line Separators with %n and Literal Percent Signs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3453,8 +3453,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: formatter-va-printf-010
-    title: Xử lý null và đối số không phù hợp
-    status: ''
+    title: Handling null Values and Mismatched Arguments
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3462,8 +3462,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: formatter-va-printf-011
-    title: Các nhóm IllegalFormatException
-    status: ''
+    title: Subclasses of IllegalFormatException
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3471,8 +3471,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: formatter-va-printf-012
-    title: Formattable và tùy biến biểu diễn đối tượng
-    status: ''
+    title: Formattable and Custom Object Formatting
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3480,8 +3480,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: formatter-va-printf-013
-    title: Quản lý đích ghi, tài nguyên và lỗi I/O của Formatter
-    status: ''
+    title: Managing Formatter Destinations, Resources, and I/O Errors
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3492,8 +3492,8 @@ menu:
   title: Scanner
   childs:
   - slug: scanner-001
-    title: Scanner và mô hình tách token từ nguồn văn bản
-    status: ''
+    title: Scanner and Tokenizing Text Input
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3501,8 +3501,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: scanner-002
-    title: Nguồn String, Readable, luồng vào và tệp
-    status: ''
+    title: 'Input Sources: String, Readable, InputStream, and File'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3510,8 +3510,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: scanner-003
-    title: Lựa chọn bộ mã ký tự khi đọc dữ liệu
-    status: ''
+    title: Specifying Character Encodings When Reading Input
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3519,8 +3519,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: scanner-004
-    title: Delimiter bằng biểu thức chính quy
-    status: ''
+    title: Configuring Regex Delimiters
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3528,8 +3528,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: scanner-005
-    title: next, hasNext và các phương thức đọc kiểu số
-    status: ''
+    title: next, hasNext, and Typed Numeric Readers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3537,8 +3537,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: scanner-006
-    title: Phân biệt nextLine với đọc token
-    status: ''
+    title: Distinguishing nextLine from Token Reading
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3546,8 +3546,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: scanner-007
-    title: Phối hợp nextInt với nextLine
-    status: ''
+    title: Mixing nextInt and nextLine Safely
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3555,8 +3555,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: scanner-008
-    title: Locale và hệ cơ số khi phân tích số
-    status: ''
+    title: Locale and Radix Settings for Number Parsing
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3564,8 +3564,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: scanner-009
-    title: InputMismatchException và xử lý token không hợp lệ
-    status: ''
+    title: InputMismatchException and Handling Invalid Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3573,8 +3573,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: scanner-010
-    title: NoSuchElementException và cuối nguồn dữ liệu
-    status: ''
+    title: NoSuchElementException and End-of-Input Handling
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3582,8 +3582,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: scanner-011
-    title: Tìm mẫu bằng findInLine, findWithinHorizon và skip
-    status: ''
+    title: Pattern Matching with findInLine, findWithinHorizon, and skip
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3591,8 +3591,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: scanner-012
-    title: Khả năng chặn khi chờ dữ liệu
-    status: ''
+    title: Blocking Behavior While Waiting for Input
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3600,8 +3600,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: scanner-013
-    title: ioException và lỗi đọc của nguồn
-    status: ''
+    title: Checking Underlying Read Errors with ioException
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3609,8 +3609,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: scanner-014
-    title: Đóng Scanner và quyền sở hữu luồng nguồn
-    status: ''
+    title: Closing Scanner and Underlying Stream Ownership
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3618,8 +3618,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: scanner-015
-    title: Giới hạn hiệu năng và giới hạn dùng Scanner làm bộ phân tích định dạng phức tạp
-    status: ''
+    title: Performance Limits and Unsuitability for Complex Format Parsing
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3630,8 +3630,8 @@ menu:
   title: StringBuilder
   childs:
   - slug: string-builder-001
-    title: Chuỗi có thể thay đổi và vai trò của StringBuilder
-    status: ''
+    title: Mutable Character Sequences and the Role of StringBuilder
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3639,8 +3639,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: string-builder-002
-    title: Khởi tạo với nội dung hoặc sức chứa dự kiến
-    status: ''
+    title: Initializing with Initial Content or Capacity
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3648,8 +3648,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: string-builder-003
-    title: append cho chuỗi, kiểu nguyên thủy và đối tượng
-    status: ''
+    title: append for Strings, Primitives, and Objects
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3657,8 +3657,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: string-builder-004
-    title: insert, delete, deleteCharAt và replace
-    status: ''
+    title: insert, delete, deleteCharAt, and replace
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3666,8 +3666,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: string-builder-005
-    title: length, capacity và ensureCapacity
-    status: ''
+    title: length, capacity, and ensureCapacity
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3675,8 +3675,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: string-builder-006
-    title: setLength và nội dung được mở rộng
-    status: ''
+    title: setLength and Zero-Padded Expansion
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3684,8 +3684,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: string-builder-007
-    title: charAt, setCharAt, substring và subSequence
-    status: ''
+    title: charAt, setCharAt, substring, and subSequence
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3693,8 +3693,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: string-builder-008
-    title: reverse và các ký tự biểu diễn bằng cặp surrogate
-    status: ''
+    title: reverse and Handling Surrogate Pairs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3702,8 +3702,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: string-builder-009
-    title: appendCodePoint và dữ liệu Unicode ngoài BMP
-    status: ''
+    title: appendCodePoint and Non-BMP Unicode Data
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3711,8 +3711,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: string-builder-010
-    title: Chuyển kết quả sang String
-    status: ''
+    title: Converting the Result to a String
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3720,8 +3720,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: string-builder-011
-    title: Phạm vi sử dụng trong một luồng và rủi ro chia sẻ
-    status: ''
+    title: Single-Thread Confinement and Sharing Risks
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3729,8 +3729,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: string-builder-012
-    title: Chi phí nối chuỗi trong vòng lặp và cách đo phù hợp
-    status: ''
+    title: Loop String Concatenation Costs and Proper Benchmarking
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3738,11 +3738,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: unicode
-  title: Unicode
+  title: Unicode and Supplementary Characters
   childs:
   - slug: unicode-001
-    title: Phân biệt ký tự hiển thị, code point và đơn vị mã UTF-16
-    status: ''
+    title: Distinguishing Graphemes, Code Points, and UTF-16 Code Units
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3750,8 +3750,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: unicode-002
-    title: Vùng BMP và các code point bổ sung
-    status: ''
+    title: The Basic Multilingual Plane (BMP) and Supplementary Code Points
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3759,8 +3759,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: unicode-003
-    title: Cặp surrogate cao, surrogate thấp
-    status: ''
+    title: High and Low Surrogate Pairs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3768,8 +3768,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: unicode-004
-    title: Giới hạn của char và String.length()
-    status: ''
+    title: Limitations of char and String.length()
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3777,8 +3777,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: unicode-005
-    title: Character.isValidCodePoint, isSupplementaryCodePoint và charCount
-    status: ''
+    title: Character.isValidCodePoint, isSupplementaryCodePoint, and charCount
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3786,8 +3786,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: unicode-006
-    title: Character.toChars và Character.toCodePoint
-    status: ''
+    title: Character.toChars and Character.toCodePoint
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3795,8 +3795,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: unicode-007
-    title: String.codePointAt và String.codePointBefore
-    status: ''
+    title: String.codePointAt and String.codePointBefore
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3804,8 +3804,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: unicode-008
-    title: String.codePointCount và String.offsetByCodePoints
-    status: ''
+    title: String.codePointCount and String.offsetByCodePoints
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3813,8 +3813,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: unicode-009
-    title: Duyệt chuỗi theo code point mà không cắt cặp surrogate
-    status: ''
+    title: Iterating Strings by Code Point Without Splitting Surrogate Pairs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3822,8 +3822,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: unicode-010
-    title: Các phương thức Character nhận đối số int
-    status: ''
+    title: Character Methods Accepting int Code Points
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3831,8 +3831,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: unicode-011
-    title: Kiểm tra phân loại chữ cái, chữ số theo code point
-    status: ''
+    title: Checking Letter and Digit Categories by Code Point
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3840,8 +3840,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: unicode-012
-    title: Phân biệt xử lý code point với phân đoạn ký tự người dùng nhìn thấy
-    status: ''
+    title: Code Point Processing vs. User-Perceived Character Segmentation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3849,8 +3849,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: unicode-013
-    title: Độc lập giữa biểu diễn UTF-16 trong bộ nhớ và mã hóa tệp
-    status: ''
+    title: Independence of In-Memory UTF-16 from External File Encodings
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3858,11 +3858,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: decimal-numbers
-  title: Số thập phân
+  title: Decimal Arithmetic and BigDecimal
   childs:
   - slug: decimal-numbers-001
-    title: MathContext và tính toán theo độ chính xác chỉ định
-    status: ''
+    title: MathContext and Precision-Bounded Arithmetic
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3870,8 +3870,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: decimal-numbers-002
-    title: Phân biệt precision và scale của BigDecimal
-    status: ''
+    title: Distinguishing precision from scale in BigDecimal
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3879,8 +3879,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: decimal-numbers-003
-    title: Các chế độ làm tròn bằng RoundingMode
-    status: ''
+    title: Rounding Modes with RoundingMode
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3888,8 +3888,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: decimal-numbers-004
-    title: Ý nghĩa của UP, DOWN, CEILING và FLOOR
-    status: ''
+    title: Semantics of UP, DOWN, CEILING, and FLOOR
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3897,8 +3897,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: decimal-numbers-005
-    title: Ý nghĩa của HALF_UP, HALF_DOWN và HALF_EVEN
-    status: ''
+    title: Semantics of HALF_UP, HALF_DOWN, and HALF_EVEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3906,8 +3906,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: decimal-numbers-006
-    title: UNNECESSARY và trường hợp phát sinh ArithmeticException
-    status: ''
+    title: UNNECESSARY and When ArithmeticException Is Thrown
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3915,8 +3915,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: decimal-numbers-007
-    title: Tạo BigDecimal từ chuỗi và BigDecimal.valueOf
-    status: ''
+    title: Constructing BigDecimal from Strings vs. BigDecimal.valueOf
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3924,8 +3924,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: decimal-numbers-008
-    title: Cộng, trừ, nhân, chia với MathContext
-    status: ''
+    title: Addition, Subtraction, Multiplication, and Division with MathContext
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3933,8 +3933,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: decimal-numbers-009
-    title: Chia không hữu hạn và lựa chọn chính sách làm tròn
-    status: ''
+    title: Non-Terminating Division and Choosing Rounding Policies
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3942,8 +3942,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: decimal-numbers-010
-    title: setScale so với round
-    status: ''
+    title: setScale vs. round
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3951,8 +3951,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: decimal-numbers-011
-    title: MathContext.UNLIMITED, DECIMAL32, DECIMAL64 và DECIMAL128
-    status: ''
+    title: MathContext.UNLIMITED, DECIMAL32, DECIMAL64, and DECIMAL128
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3960,8 +3960,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: decimal-numbers-012
-    title: Phân biệt equals với compareTo của BigDecimal
-    status: ''
+    title: Distinguishing equals from compareTo in BigDecimal
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3969,8 +3969,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: decimal-numbers-013
-    title: Ảnh hưởng của làm tròn trung gian đến kết quả cuối
-    status: ''
+    title: Impact of Intermediate Rounding on Final Results
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3978,8 +3978,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: decimal-numbers-014
-    title: Chính sách số thập phân trong tính tiền và tính tổng
-    status: ''
+    title: Decimal Precision Policies in Monetary Calculations and Aggregations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3987,11 +3987,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: math-bit-operations
-  title: Toán học và bit
+  title: Math and Bitwise Operations
   childs:
   - slug: math-bit-operations-001
-    title: Math.log10 và căn bậc ba bằng Math.cbrt
-    status: ''
+    title: Math.log10 and Cube Roots with Math.cbrt
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3999,8 +3999,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: math-bit-operations-002
-    title: Math.sinh, cosh và tanh
-    status: ''
+    title: Math.sinh, cosh, and tanh
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4008,8 +4008,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: math-bit-operations-003
-    title: Math.expm1 và log1p cho giá trị gần không
-    status: ''
+    title: Math.expm1 and log1p for Values Near Zero
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4017,8 +4017,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: math-bit-operations-004
-    title: Math.hypot và việc kiểm soát sai số trung gian
-    status: ''
+    title: Math.hypot and Avoiding Intermediate Overflow/Underflow
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4026,8 +4026,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: math-bit-operations-005
-    title: Math.ulp, signum và giới hạn độ chính xác
-    status: ''
+    title: Math.ulp, signum, and Floating-Point Precision Limits
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4035,8 +4035,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: math-bit-operations-006
-    title: Lựa chọn Math hoặc StrictMath theo yêu cầu tái lập kết quả
-    status: ''
+    title: Choosing Math vs. StrictMath for Cross-Platform Reproducibility
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4044,8 +4044,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: math-bit-operations-007
-    title: Literal số thực hệ mười sáu và biểu diễn nhị phân chính xác
-    status: ''
+    title: Hexadecimal Floating-Point Literals and Exact Binary Representation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4053,8 +4053,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: math-bit-operations-008
-    title: 'Integer, Long: highestOneBit và lowestOneBit'
-    status: ''
+    title: 'Integer and Long: highestOneBit and lowestOneBit'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4062,8 +4062,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: math-bit-operations-009
-    title: 'Integer, Long: numberOfLeadingZeros và numberOfTrailingZeros'
-    status: ''
+    title: 'Integer and Long: numberOfLeadingZeros and numberOfTrailingZeros'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4071,8 +4071,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: math-bit-operations-010
-    title: 'Integer, Long: bitCount, rotateLeft và rotateRight'
-    status: ''
+    title: 'Integer and Long: bitCount, rotateLeft, and rotateRight'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4080,8 +4080,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: math-bit-operations-011
-    title: Đảo bit và đảo thứ tự byte
-    status: ''
+    title: Bit Reversal and Byte Order Reversal
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4089,8 +4089,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: math-bit-operations-012
-    title: Kiểm thử NaN, vô cực, số không có dấu và các giá trị biên
-    status: ''
+    title: Testing NaN, Infinity, Signed Zero, and Boundary Values
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4101,8 +4101,8 @@ menu:
   title: UUID
   childs:
   - slug: uuid-001
-    title: Cấu trúc định danh UUID 128 bit
-    status: ''
+    title: Structure of a 128-Bit UUID
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4110,8 +4110,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: uuid-002
-    title: Phiên bản và biến thể của UUID
-    status: ''
+    title: UUID Version and Variant Fields
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4119,8 +4119,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: uuid-003
-    title: Tạo UUID ngẫu nhiên bằng randomUUID
-    status: ''
+    title: Generating Random UUIDs with randomUUID
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4128,8 +4128,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: uuid-004
-    title: Chuyển đổi bằng fromString và toString
-    status: ''
+    title: Converting with fromString and toString
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4137,8 +4137,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: uuid-005
-    title: Truy cập hai phần 64 bit của UUID
-    status: ''
+    title: Accessing the Two 64-Bit Halves of a UUID
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4146,8 +4146,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: uuid-006
-    title: So sánh, equals và hashCode của UUID
-    status: ''
+    title: Comparison, equals, and hashCode in UUID
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4155,8 +4155,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: uuid-007
-    title: Xác suất trùng và giới hạn ý nghĩa duy nhất
-    status: ''
+    title: Collision Probability and Uniqueness Guarantees
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4164,8 +4164,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: uuid-008
-    title: Phân biệt định danh UUID với bí mật xác thực
-    status: ''
+    title: Distinguishing UUID Identifiers from Authentication Secrets
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4173,8 +4173,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: uuid-009
-    title: Lựa chọn biểu diễn UUID trong dữ liệu và giao tiếp
-    status: ''
+    title: Choosing UUID Representations for Storage and Serialization
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4185,8 +4185,8 @@ menu:
   title: ProcessBuilder
   childs:
   - slug: process-builder-001
-    title: ProcessBuilder và mô hình tạo tiến trình con
-    status: ''
+    title: ProcessBuilder and Subprocess Creation Model
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4194,8 +4194,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: process-builder-002
-    title: Danh sách lệnh và đối số tách biệt
-    status: ''
+    title: Separating Command and Arguments as a List
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4203,8 +4203,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: process-builder-003
-    title: Ảnh hưởng của shell, dấu cách và ký tự đặc biệt
-    status: ''
+    title: Impact of Shells, Spaces, and Special Characters
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4212,8 +4212,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: process-builder-004
-    title: Thiết lập thư mục làm việc
-    status: ''
+    title: Configuring the Working Directory
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4221,8 +4221,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: process-builder-005
-    title: Đọc và điều chỉnh môi trường tiến trình con
-    status: ''
+    title: Reading and Modifying Subprocess Environment Variables
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4230,8 +4230,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: process-builder-006
-    title: System.getenv và môi trường của tiến trình hiện tại
-    status: ''
+    title: System.getenv and the Current Process Environment
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4239,8 +4239,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: process-builder-007
-    title: Khởi động bằng start và xử lý lỗi tạo tiến trình
-    status: ''
+    title: Starting Processes with start and Handling Launch Failures
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4248,8 +4248,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: process-builder-008
-    title: Các luồng stdin, stdout và stderr của Process
-    status: ''
+    title: Managing Process stdin, stdout, and stderr Streams
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4257,8 +4257,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: process-builder-009
-    title: redirectErrorStream và hợp nhất luồng lỗi
-    status: ''
+    title: redirectErrorStream and Merging Error Output
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4266,8 +4266,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: process-builder-010
-    title: Nguy cơ đầy bộ đệm và deadlock khi không tiêu thụ đầu ra
-    status: ''
+    title: Buffer Full Deadlocks When Subprocess Output Is Not Consumed
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4275,8 +4275,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: process-builder-011
-    title: waitFor, exitValue và mã thoát
-    status: ''
+    title: waitFor, exitValue, and Process Exit Codes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4284,8 +4284,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: process-builder-012
-    title: destroy và quản lý vòng đời tiến trình
-    status: ''
+    title: destroy and Subprocess Lifecycle Management
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4293,8 +4293,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: process-builder-013
-    title: Quản lý quyền sở hữu và đóng các luồng I/O
-    status: ''
+    title: Stream Ownership and Closing Subprocess I/O Streams
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4302,8 +4302,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: process-builder-014
-    title: Giới hạn dữ liệu đầu vào khi tạo lệnh từ nội dung bên ngoài
-    status: ''
+    title: Sanitizing External Input When Constructing Commands
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4314,8 +4314,8 @@ menu:
   title: XPath
   childs:
   - slug: xpath-001
-    title: XPath trong JAXP và truy vấn tài liệu XML
-    status: ''
+    title: XPath in JAXP for Querying XML Documents
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4323,8 +4323,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xpath-002
-    title: Đường dẫn, trục, thuộc tính và lựa chọn nút XML
-    status: ''
+    title: Paths, Axes, Attributes, and XML Node Selection
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4332,8 +4332,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xpath-003
-    title: Điều kiện lọc và vị trí phần tử trong biểu thức XPath
-    status: ''
+    title: Predicates and Positional Filtering in XPath Expressions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4341,8 +4341,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xpath-004
-    title: Hàm xử lý chuỗi, số và điều kiện trong XPath
-    status: ''
+    title: String, Numeric, and Boolean Functions in XPath
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4350,8 +4350,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xpath-005
-    title: XPathFactory, XPath và XPathExpression
-    status: ''
+    title: XPathFactory, XPath, and XPathExpression
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4359,8 +4359,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xpath-006
-    title: Biên dịch biểu thức để tái sử dụng
-    status: ''
+    title: Compiling XPath Expressions for Reuse
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4368,8 +4368,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xpath-007
-    title: Ngữ cảnh đánh giá và các dạng nguồn đầu vào
-    status: ''
+    title: Evaluation Contexts and Input Source Types
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4377,8 +4377,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xpath-008
-    title: Kiểu kết quả qua XPathConstants
-    status: ''
+    title: Result Types via XPathConstants
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4386,8 +4386,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xpath-009
-    title: NamespaceContext và ánh xạ tiền tố
-    status: ''
+    title: NamespaceContext and Prefix Mapping
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4395,8 +4395,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xpath-010
-    title: Không gian tên mặc định của XML và tiền tố trong truy vấn
-    status: ''
+    title: Default XML Namespaces and Prefixes in Queries
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4404,8 +4404,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xpath-011
-    title: Biến XPath qua XPathVariableResolver
-    status: ''
+    title: XPath Variables via XPathVariableResolver
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4413,8 +4413,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xpath-012
-    title: Hàm mở rộng qua XPathFunctionResolver
-    status: ''
+    title: Extension Functions via XPathFunctionResolver
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4422,8 +4422,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xpath-013
-    title: XPathExpressionException và lỗi đánh giá
-    status: ''
+    title: XPathExpressionException and Evaluation Errors
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4431,8 +4431,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xpath-014
-    title: Giới hạn an toàn luồng của đối tượng XPath
-    status: ''
+    title: Thread-Safety Limitations of XPath Objects
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4440,8 +4440,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xpath-015
-    title: Phân biệt truyền giá trị bằng biến với ghép biểu thức từ dữ liệu ngoài
-    status: ''
+    title: Variable Binding vs. Concatenating Untrusted Input into Expressions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4449,8 +4449,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xpath-016
-    title: Kiểm soát phân tích XML, thực thể ngoài và truy cập tài nguyên
-    status: ''
+    title: Controlling XML Parsing, External Entities, and Resource Access
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4458,8 +4458,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xpath-017
-    title: Giới hạn tài nguyên khi xử lý XML không tin cậy
-    status: ''
+    title: Resource Limits When Processing Untrusted XML
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4467,11 +4467,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: xml-schema-validation
-  title: Kiểm tra XML Schema
+  title: XML Schema Validation
   childs:
   - slug: xml-schema-validation-001
-    title: Vai trò của schema trong kiểm tra tính hợp lệ XML
-    status: ''
+    title: Role of Schemas in XML Validation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4479,8 +4479,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xml-schema-validation-002
-    title: SchemaFactory và lựa chọn ngôn ngữ schema
-    status: ''
+    title: SchemaFactory and Selecting a Schema Language
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4488,8 +4488,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xml-schema-validation-003
-    title: Biên dịch XSD thành Schema
-    status: ''
+    title: Compiling XSD Documents into Schema Objects
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4497,8 +4497,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xml-schema-validation-004
-    title: Tạo Validator cho mỗi lần kiểm tra phù hợp
-    status: ''
+    title: Creating Validator Instances Safely per Validation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4506,8 +4506,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xml-schema-validation-005
-    title: Đầu vào Source và đầu ra Result
-    status: ''
+    title: Source Inputs and Result Outputs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4515,8 +4515,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xml-schema-validation-006
-    title: ErrorHandler và phân biệt cảnh báo, lỗi, lỗi nghiêm trọng
-    status: ''
+    title: 'ErrorHandler: Warnings, Errors, and Fatal Errors'
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4524,8 +4524,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xml-schema-validation-007
-    title: LSResourceResolver và việc phân giải tài nguyên
-    status: ''
+    title: LSResourceResolver and External Resource Resolution
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4533,8 +4533,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xml-schema-validation-008
-    title: Schema có thể dùng chung và giới hạn chia sẻ Validator
-    status: ''
+    title: Thread-Safe Schema Sharing vs. Non-Thread-Safe Validator
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4542,8 +4542,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xml-schema-validation-009
-    title: ValidatorHandler trong chuỗi xử lý SAX
-    status: ''
+    title: ValidatorHandler in SAX Processing Pipelines
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4551,8 +4551,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xml-schema-validation-010
-    title: Kiểm soát external DTD, external schema và xử lý an toàn
-    status: ''
+    title: Restricting External DTDs and Schemas for Secure Validation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4560,8 +4560,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xml-schema-validation-011
-    title: Giới hạn kích thước, độ phức tạp và quyền truy cập tài nguyên ngoài
-    status: ''
+    title: Bounding Size, Complexity, and External Resource Access
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4569,8 +4569,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: xml-schema-validation-012
-    title: Thiết kế kiểm thử cho XML hợp lệ, sai cấu trúc và có tài nguyên ngoài
-    status: ''
+    title: Designing Tests for Valid, Malformed, and External-Entity XML
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4581,8 +4581,8 @@ menu:
   title: SSLEngine
   childs:
   - slug: ssl-engine-001
-    title: SSLEngine và TLS độc lập cơ chế vận chuyển dữ liệu
-    status: ''
+    title: SSLEngine and Transport-Independent TLS
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4590,8 +4590,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: ssl-engine-002
-    title: Khởi tạo từ SSLContext và vai trò client, server
-    status: ''
+    title: Creating SSLEngine from SSLContext and Client/Server Modes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4599,8 +4599,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: ssl-engine-003
-    title: ByteBuffer chứa dữ liệu ứng dụng và dữ liệu mạng
-    status: ''
+    title: Application and Network ByteBuffers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4608,8 +4608,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: ssl-engine-004
-    title: wrap, unwrap và SSLEngineResult
-    status: ''
+    title: wrap, unwrap, and SSLEngineResult
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4617,8 +4617,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: ssl-engine-005
-    title: Các trạng thái xử lý và trạng thái bắt tay
-    status: ''
+    title: Engine Status and Handshake Status States
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4626,8 +4626,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: ssl-engine-006
-    title: NEED_WRAP, NEED_UNWRAP và NEED_TASK
-    status: ''
+    title: NEED_WRAP, NEED_UNWRAP, and NEED_TASK
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4635,8 +4635,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: ssl-engine-007
-    title: BUFFER_UNDERFLOW, BUFFER_OVERFLOW và điều chỉnh bộ đệm
-    status: ''
+    title: BUFFER_UNDERFLOW, BUFFER_OVERFLOW, and Buffer Resizing
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4644,8 +4644,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: ssl-engine-008
-    title: SSLEngineResult.HandshakeStatus.FINISHED và hoàn tất bắt tay
-    status: ''
+    title: SSLEngineResult.HandshakeStatus.FINISHED and Handshake Completion
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4653,8 +4653,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: ssl-engine-009
-    title: Xử lý tác vụ được giao qua getDelegatedTask và phối hợp I/O không chặn
-    status: ''
+    title: Running getDelegatedTask Work with Non-Blocking I/O
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4662,8 +4662,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: ssl-engine-010
-    title: Đóng chiều gửi, chiều nhận và kết thúc phiên
-    status: ''
+    title: Closing Inbound/Outbound Streams and TLS Session Teardown
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4671,8 +4671,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: ssl-engine-011
-    title: Xác minh danh tính đối tác, chứng thư và tham số TLS
-    status: ''
+    title: Verifying Peer Identity, Certificates, and TLS Parameters
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4680,8 +4680,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: ssl-engine-012
-    title: Lựa chọn giao thức, thuật toán theo chính sách bảo mật hiện hành
-    status: ''
+    title: Selecting Protocols and Cipher Suites per Modern Security Policies
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4689,8 +4689,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: ssl-engine-013
-    title: Giới hạn trách nhiệm của SSLEngine so với quản lý kết nối
-    status: ''
+    title: Scope of SSLEngine Responsibilities vs. Connection Management
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4701,8 +4701,8 @@ menu:
   title: SASL
   childs:
   - slug: sasl-001
-    title: SASL và cơ chế xác thực độc lập giao thức ứng dụng
-    status: ''
+    title: SASL and Protocol-Independent Authentication
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4710,8 +4710,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sasl-002
-    title: Vai trò SaslClient và SaslServer
-    status: ''
+    title: Roles of SaslClient and SaslServer
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4719,8 +4719,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sasl-003
-    title: Trao đổi challenge, response và trạng thái hoàn tất
-    status: ''
+    title: Challenge-Response Exchanges and Completion State
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4728,8 +4728,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sasl-004
-    title: CallbackHandler và việc cung cấp thông tin xác thực
-    status: ''
+    title: CallbackHandler and Supplying Credentials
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4737,8 +4737,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sasl-005
-    title: Phân biệt định danh xác thực và quyền đại diện
-    status: ''
+    title: Distinguishing Authentication ID from Authorization ID
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4746,8 +4746,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sasl-006
-    title: Lựa chọn cơ chế từ nhà cung cấp và chính sách hiện hành
-    status: ''
+    title: Selecting Mechanisms from Providers and Security Policies
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4755,8 +4755,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sasl-007
-    title: Chất lượng bảo vệ được thương lượng trong SASL
-    status: ''
+    title: Negotiating Quality of Protection (QoP) in SASL
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4764,8 +4764,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sasl-008
-    title: wrap, unwrap khi cơ chế hỗ trợ lớp bảo vệ
-    status: ''
+    title: wrap and unwrap When a Security Layer Is Negotiated
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4773,8 +4773,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sasl-009
-    title: Phối hợp bảo vệ đường truyền và bảo vệ thông tin bí mật
-    status: ''
+    title: Combining Transport Security with Credential Protection
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4782,8 +4782,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: sasl-010
-    title: Giải phóng ngữ cảnh bằng dispose và xử lý lỗi xác thực
-    status: ''
+    title: Disposing Contexts and Handling Authentication Failures
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4791,11 +4791,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: jvm-monitoring
-  title: Giám sát JVM
+  title: JVM Monitoring and Management
   childs:
   - slug: jvm-monitoring-001
-    title: java.lang.management và mô hình Platform MXBean
-    status: ''
+    title: java.lang.management and the Platform MXBean Model
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4803,8 +4803,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jvm-monitoring-002
-    title: ManagementFactory và truy cập các MXBean nền tảng
-    status: ''
+    title: ManagementFactory and Accessing Platform MXBeans
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4812,8 +4812,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jvm-monitoring-003
-    title: MemoryMXBean và số liệu heap, non-heap
-    status: ''
+    title: MemoryMXBean and Heap/Non-Heap Metrics
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4821,8 +4821,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jvm-monitoring-004
-    title: MemoryPoolMXBean và các vùng bộ nhớ
-    status: ''
+    title: MemoryPoolMXBean and Memory Pools
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4830,8 +4830,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jvm-monitoring-005
-    title: GarbageCollectorMXBean và thời gian, số lần thu gom
-    status: ''
+    title: GarbageCollectorMXBean and GC Counts and Timings
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4839,8 +4839,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jvm-monitoring-006
-    title: ThreadMXBean, ThreadInfo và thông tin luồng
-    status: ''
+    title: ThreadMXBean, ThreadInfo, and Thread Inspection
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4848,8 +4848,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jvm-monitoring-007
-    title: Phát hiện luồng chờ khóa và deadlock trong phạm vi được hỗ trợ
-    status: ''
+    title: Detecting Lock Contention and Deadlocks Where Supported
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4857,8 +4857,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jvm-monitoring-008
-    title: ClassLoadingMXBean và số lớp được nạp
-    status: ''
+    title: ClassLoadingMXBean and Loaded Class Counts
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4866,8 +4866,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jvm-monitoring-009
-    title: RuntimeMXBean, CompilationMXBean và đặc tính JVM
-    status: ''
+    title: RuntimeMXBean, CompilationMXBean, and JVM Characteristics
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4875,8 +4875,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jvm-monitoring-010
-    title: OperatingSystemMXBean và giới hạn ý nghĩa số liệu hệ thống
-    status: ''
+    title: OperatingSystemMXBean and Limits of OS Metric Interpretation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4884,8 +4884,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jvm-monitoring-011
-    title: MemoryNotificationInfo và ngưỡng sử dụng bộ nhớ được hỗ trợ
-    status: ''
+    title: MemoryNotificationInfo and Memory Usage Thresholds
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4893,8 +4893,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jvm-monitoring-012
-    title: MBeanServer, ObjectName và đăng ký Standard MBean
-    status: ''
+    title: MBeanServer, ObjectName, and Registering Standard MBeans
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4902,8 +4902,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jvm-monitoring-013
-    title: Thuộc tính, thao tác và thông báo của MBean ứng dụng
-    status: ''
+    title: Attributes, Operations, and Notifications in Application MBeans
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4911,8 +4911,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jvm-monitoring-014
-    title: Quan sát ứng dụng bằng JConsole qua kết nối được kiểm soát
-    status: ''
+    title: Observing Applications with JConsole Over Secured Connections
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4920,8 +4920,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jvm-monitoring-015
-    title: Chi phí giám sát và giới hạn khả năng đo trên từng JVM
-    status: ''
+    title: Monitoring Overhead and Per-JVM Measurement Limitations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4929,11 +4929,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: java-agent
-  title: Java agent
+  title: Java Agents and Instrumentation
   childs:
   - slug: java-agent-001
-    title: java.lang.instrument và mục đích quan sát, biến đổi bytecode
-    status: ''
+    title: java.lang.instrument for Observation and Bytecode Transformation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4941,8 +4941,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-agent-002
-    title: Cấu trúc agent JAR và thuộc tính Premain-Class
-    status: ''
+    title: Agent JAR Structure and the Premain-Class Manifest Attribute
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4950,8 +4950,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-agent-003
-    title: premain và khởi chạy bằng -javaagent
-    status: ''
+    title: premain Entry Point and Launching with -javaagent
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4959,8 +4959,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-agent-004
-    title: Instrumentation và khả năng JVM cung cấp
-    status: ''
+    title: The Instrumentation Interface and JVM Capabilities
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4968,8 +4968,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-agent-005
-    title: ClassFileTransformer và đường đi biến đổi lớp lúc nạp
-    status: ''
+    title: ClassFileTransformer and Load-Time Class Transformation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4977,8 +4977,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-agent-006
-    title: Giá trị trả về của transformer và thứ tự xử lý
-    status: ''
+    title: Transformer Return Values and Chained Execution Order
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4986,8 +4986,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-agent-007
-    title: Đăng ký, gỡ transformer và xử lý lỗi
-    status: ''
+    title: Registering, Removing, and Handling Errors in Transformers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4995,8 +4995,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-agent-008
-    title: ClassDefinition và redefineClasses khi được hỗ trợ
-    status: ''
+    title: ClassDefinition and redefineClasses Where Supported
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5004,8 +5004,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-agent-009
-    title: Giới hạn thay đổi cấu trúc lớp khi định nghĩa lại
-    status: ''
+    title: Structural Change Restrictions During Class Redefinition
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5013,8 +5013,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-agent-010
-    title: Phạm vi class loader và khả năng truy cập lớp hỗ trợ
-    status: ''
+    title: Class Loader Scope and Visibility of Supporting Classes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5022,8 +5022,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-agent-011
-    title: getObjectSize và ý nghĩa kích thước ước lượng
-    status: ''
+    title: getObjectSize and Shallow Size Estimates
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5031,8 +5031,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-agent-012
-    title: Ảnh hưởng đến hiệu năng, tính đúng và khả năng nạp lớp
-    status: ''
+    title: Impact on Performance, Correctness, and Class Loading
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5040,8 +5040,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java-agent-013
-    title: Kiểm tra độ tin cậy của agent trước khi triển khai
-    status: ''
+    title: Validating Agent Reliability Before Deployment
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5049,11 +5049,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: jvm-performance
-  title: JVM và hiệu năng
+  title: JVM Ergonomics and Performance
   childs:
   - slug: jvm-performance-001
-    title: Class Data Sharing và chia sẻ siêu dữ liệu lớp
-    status: ''
+    title: Class Data Sharing (CDS) and Shared Class Metadata
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5061,8 +5061,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jvm-performance-002
-    title: Lợi ích, giới hạn của CDS đối với thời gian khởi động và bộ nhớ
-    status: ''
+    title: CDS Benefits and Limits for Startup Time and Memory Footprint
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5070,8 +5070,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jvm-performance-003
-    title: Phân biệt dữ liệu lớp được chia sẻ với trạng thái đối tượng ứng dụng
-    status: ''
+    title: Shared Class Metadata vs. Application Instance State
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5079,8 +5079,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jvm-performance-004
-    title: Cơ chế JVM tự chọn cấu hình theo môi trường chạy (ergonomics)
-    status: ''
+    title: JVM Ergonomics and Environment-Based Auto-Configuration
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5088,8 +5088,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jvm-performance-005
-    title: Quan hệ giữa thông lượng, độ trễ và dung lượng heap
-    status: ''
+    title: Trade-Offs Among Throughput, Latency, and Heap Size
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5097,8 +5097,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jvm-performance-006
-    title: System.nanoTime cho đo khoảng thời gian
-    status: ''
+    title: System.nanoTime for Measuring Elapsed Time
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5106,8 +5106,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jvm-performance-007
-    title: Phân biệt nanoTime với đồng hồ ngày giờ
-    status: ''
+    title: Distinguishing System.nanoTime from Wall-Clock Time
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5115,8 +5115,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jvm-performance-008
-    title: Đơn vị nanosecond và giới hạn độ phân giải thực tế
-    status: ''
+    title: Nanosecond Precision vs. Actual Timer Resolution
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5124,8 +5124,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jvm-performance-009
-    title: Ảnh hưởng của khởi động JVM, JIT và tải nền đến phép đo
-    status: ''
+    title: Effects of JVM Warmup, JIT Compilation, and Background Load on Measurements
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5133,8 +5133,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jvm-performance-010
-    title: Đánh giá tối ưu bằng dữ liệu thay cho dùng cấu hình mặc định từ JDK cũ
-    status: ''
+    title: Data-Driven Tuning Instead of Legacy JDK Defaults
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5142,11 +5142,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: java5-capstone
-  title: Thực hành tổng hợp
+  title: Comprehensive Practice
   childs:
   - slug: java5-capstone-001
-    title: Xây dựng API generic với giới hạn kiểu và wildcard
-    status: ''
+    title: Building a Generic API with Type Bounds and Wildcards
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5154,8 +5154,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java5-capstone-002
-    title: Kiểm tra xóa kiểu và phương thức bridge bằng javap
-    status: ''
+    title: Inspecting Type Erasure and Bridge Methods with javap
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5163,8 +5163,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java5-capstone-003
-    title: Mô hình hóa trạng thái nghiệp vụ bằng enum và EnumMap
-    status: ''
+    title: Modeling Domain States with Enum and EnumMap
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5172,8 +5172,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java5-capstone-004
-    title: Xây dựng bộ tùy chọn bằng EnumSet
-    status: ''
+    title: Building Option Flag Sets with EnumSet
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5181,8 +5181,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java5-capstone-005
-    title: Kiểm tra cấu hình bằng annotation lúc chạy
-    status: ''
+    title: Validating Configuration with Runtime Annotations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5190,8 +5190,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java5-capstone-006
-    title: Phân tích dữ liệu văn bản bằng Scanner và xuất báo cáo bằng Formatter
-    status: ''
+    title: Parsing Text with Scanner and Generating Reports with Formatter
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5199,8 +5199,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java5-capstone-007
-    title: Xử lý chuỗi có code point ngoài BMP
-    status: ''
+    title: Processing Strings Containing Non-BMP Code Points
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5208,8 +5208,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java5-capstone-008
-    title: Tính toán số thập phân với chính sách làm tròn rõ ràng
-    status: ''
+    title: Performing Decimal Arithmetic with Explicit Rounding Policies
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5217,8 +5217,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java5-capstone-009
-    title: Xây dựng luồng xử lý có BlockingQueue và ExecutorService
-    status: ''
+    title: Building a Processing Pipeline with BlockingQueue and ExecutorService
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5226,8 +5226,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java5-capstone-010
-    title: Thu kết quả theo thứ tự hoàn tất và xử lý hết thời hạn
-    status: ''
+    title: Collecting Results in Completion Order and Handling Timeouts
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5235,8 +5235,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java5-capstone-011
-    title: Kiểm thử hủy tác vụ, dừng bộ thực thi và lỗi từ chối việc
-    status: ''
+    title: Testing Task Cancellation, Executor Shutdown, and Rejection Handling
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5244,8 +5244,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java5-capstone-012
-    title: So sánh phương án bảo vệ dữ liệu bằng Lock, Atomic và collection đồng thời
-    status: ''
+    title: Comparing Data Protection with Locks, Atomics, and Concurrent Collections
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5253,8 +5253,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java5-capstone-013
-    title: Chẩn đoán chờ khóa bằng thông tin luồng và MXBean
-    status: ''
+    title: Diagnosing Lock Contention with Thread Info and MXBeans
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5262,8 +5262,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java5-capstone-014
-    title: Kiểm tra XML an toàn bằng XPath và Schema
-    status: ''
+    title: Validating and Querying XML Safely with XPath and Schema
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5271,8 +5271,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: java5-capstone-015
-    title: Tổng kết tiêu chí chọn tính năng Java 5 trong ứng dụng Java hiện đại
-    status: ''
+    title: Summary Criteria for Applying Java 5 Features in Modern Java
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''

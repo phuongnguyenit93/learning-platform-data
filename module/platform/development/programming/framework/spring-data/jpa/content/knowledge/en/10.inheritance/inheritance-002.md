@@ -1,4 +1,4 @@
-# Sharing Attributes with @MappedSuperclass
+# Sharing attributes with @MappedSuperclass
 
 In a Spring Data JPA application, many Entities often share the same technical attributes such as primary key, version for concurrency control, creation timestamp, and update timestamp. Repeating these fields and annotations in every Entity leads to duplicated and inconsistent code.
 

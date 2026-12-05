@@ -1,4 +1,4 @@
-# detach, clear, refresh, and When State Needs to Be Resynchronized
+# detach, clear, refresh, and resynchronizing state
 
 ## Objective
 

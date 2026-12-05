@@ -1,4 +1,4 @@
-# Comparing Offset Scrolling and Keyset Scrolling
+# Comparing offset scrolling vs keyset scrolling
 
 ## Objectives
 

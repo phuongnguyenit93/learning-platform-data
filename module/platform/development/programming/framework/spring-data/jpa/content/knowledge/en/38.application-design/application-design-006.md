@@ -1,4 +1,4 @@
-# Combining Bean Validation, Business Rules, and Database Constraints
+# Combining Bean Validation, domain rules, and database constraints
 
 A Spring Data JPA application needs to validate data at multiple points and across multiple layers. Bean Validation checks the shape and basic validity of input data; business rules decide whether an operation is permitted in the current state; database constraints protect data integrity right where data is stored.
 

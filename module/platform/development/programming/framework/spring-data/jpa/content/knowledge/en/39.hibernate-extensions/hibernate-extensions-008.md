@@ -1,4 +1,4 @@
-# Bytecode Enhancement, Lazy Attribute Loading, and Dirty Tracking in Hibernate
+# Bytecode enhancement, lazy attributes, and dirty tracking
 
 ## 1. Problem and Objectives
 

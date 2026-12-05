@@ -1,4 +1,4 @@
-# Testing Locking, Concurrency Conflicts, and Rollback
+# Testing locks, concurrency conflicts, and rollbacks
 
 ## 1. Objectives
 

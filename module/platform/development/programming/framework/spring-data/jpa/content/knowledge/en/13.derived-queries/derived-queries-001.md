@@ -1,4 +1,4 @@
-# Method Name Structure: Subject, Predicate, and Ordering
+# Query method structure: subject, predicates, and ordering
 
 ## Objectives
 

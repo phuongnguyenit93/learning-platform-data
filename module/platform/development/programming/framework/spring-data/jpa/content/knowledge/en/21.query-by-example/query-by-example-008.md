@@ -1,4 +1,4 @@
-# Limitations on Grouped Conditions, Relationships, and Complex Queries
+# Limits on grouped predicates, associations, and complex queries
 
 ## 1. What kinds of queries is Query by Example suited for?
 

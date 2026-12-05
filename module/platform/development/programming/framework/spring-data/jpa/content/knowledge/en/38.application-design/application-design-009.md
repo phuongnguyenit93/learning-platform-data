@@ -1,4 +1,4 @@
-# Separating Read and Write Paths When Query Requirements Diverge
+# Separating read and write paths when query needs diverge
 
 ## 1. Objectives
 

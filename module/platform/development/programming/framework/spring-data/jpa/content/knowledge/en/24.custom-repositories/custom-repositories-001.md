@@ -1,4 +1,4 @@
-# When to Add Behavior Beyond Query Methods
+# When to add custom behavior beyond query methods
 
 ## Goal
 

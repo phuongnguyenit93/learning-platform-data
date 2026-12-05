@@ -1,3 +1,3 @@
-menuLevel1: Phương thức generic
-menuLevel2: Giới hạn đệ quy với Comparable<T>
-status: ''
+menuLevel1: Generic Methods
+menuLevel2: Recursive Type Bounds with Comparable<T>
+status: TRANSLATE

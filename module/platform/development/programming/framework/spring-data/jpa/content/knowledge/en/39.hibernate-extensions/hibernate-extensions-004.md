@@ -1,4 +1,4 @@
-# Choosing Soft Delete or Filter Mechanisms by Hibernate Version
+# Choosing soft-delete or filter mechanisms by Hibernate version
 
 ## Objectives
 

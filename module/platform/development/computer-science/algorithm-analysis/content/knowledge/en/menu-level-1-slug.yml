@@ -1,94 +1,94 @@
 menu:
-- title: Tổng quan
+- title: Overview
   slug: algorithm-analysis-overview
   index: 0
-- title: Đặc tả và tính đúng
+- title: Specification and Correctness
   slug: specifications-and-correctness
   index: 1
-- title: Mô hình tính chi phí
+- title: Cost Models
   slug: cost-model
   index: 2
-- title: Quy mô và mã hóa
+- title: Input Size and Encoding
   slug: size-and-encoding
   index: 3
-- title: Công cụ toán
+- title: Mathematical Tools
   slug: mathematical-tools
   index: 4
-- title: Ký hiệu tiệm cận
+- title: Asymptotic Notation
   slug: asymptotic-notation
   index: 5
-- title: Tốc độ tăng trưởng
+- title: Growth Rates
   slug: growth-rates
   index: 6
-- title: Các loại bảo đảm
+- title: Types of Guarantees
   slug: guarantee-types
   index: 7
-- title: Vòng lặp
+- title: Loops
   slug: loops
   index: 8
-- title: Không gian và cấp phát
+- title: Space and Allocation
   slug: space-and-allocation
   index: 9
-- title: Đệ quy và truy hồi
+- title: Recursion and Recurrences
   slug: recurrence-and-recursion
   index: 10
-- title: Giải truy hồi
+- title: Solving Recurrences
   slug: solving-recurrences
   index: 11
-- title: Master và mở rộng
+- title: Master Theorem and Extensions
   slug: master-theorem-extensions
   index: 12
-- title: Quy hoạch động
+- title: Dynamic Programming
   slug: dynamic-programming
   index: 13
-- title: Chi phí cấu trúc dữ liệu
+- title: Data Structure Costs
   slug: data-structure-costs
   index: 14
-- title: Tìm kiếm và sắp xếp
+- title: Searching and Sorting
   slug: searching-and-sorting
   index: 15
-- title: Đồ thị và biểu diễn
+- title: Graphs and Representations
   slug: graphs-and-representations
   index: 16
-- title: Phân tích khấu hao
+- title: Amortized Analysis
   slug: amortized-analysis
   index: 17
-- title: Xác suất trong phân tích
+- title: Probability in Analysis
   slug: probability-in-analysis
   index: 18
-- title: Thuật toán ngẫu nhiên
+- title: Randomized Algorithms
   slug: randomized-algorithms
   index: 19
-- title: Cận xác suất
+- title: Probabilistic Bounds
   slug: probabilistic-bounds
   index: 20
-- title: Cận dưới
+- title: Lower Bounds
   slug: lower-bounds
   index: 21
-- title: Quy dẫn và độ khó
+- title: Reductions and Hardness
   slug: reductions-and-hardness
   index: 22
-- title: Tham số và dữ liệu
+- title: Parameters and Data Properties
   slug: parameters-and-inputs
   index: 23
-- title: Độ phức tạp bit
+- title: Bit Complexity
   slug: bit-complexity
   index: 24
-- title: I/O và tính cục bộ
+- title: I/O and Locality
   slug: io-and-locality
   index: 25
-- title: Phân tích song song
+- title: Parallel Analysis
   slug: parallel-analysis
   index: 26
-- title: Phân tích trực tuyến
+- title: Online Analysis
   slug: online-analysis
   index: 27
-- title: Sai số và xấp xỉ
+- title: Error and Approximation
   slug: errors-and-approximation
   index: 28
-- title: Phân tích thực nghiệm
+- title: Empirical Analysis
   slug: experimental-analysis
   index: 29
-- title: Thực hành tổng hợp
+- title: Capstone Practice
   slug: practice
   index: 30

@@ -1,4 +1,4 @@
-# findById, Optional, and the Contract When Data Does Not Exist
+# findById, Optional, and missing-record semantics
 
 In Spring Data JPA, the findById() method is used to look up an Entity by primary key. This method returns Optional<T> instead of returning the Entity directly or null. Optional clearly represents two states: an Entity is found, or no Entity corresponds to the passed ID.
 

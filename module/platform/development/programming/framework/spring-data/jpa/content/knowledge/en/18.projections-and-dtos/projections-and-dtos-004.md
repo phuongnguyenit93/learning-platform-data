@@ -1,4 +1,4 @@
-# Nested Projections and the Risk of Unexpected Association Loading in Spring Data JPA
+# Nested projections and unintended association loading
 
 Projections allow a repository to return the data shape the caller needs instead of returning the full entity. With interface projections, Spring Data JPA can create a proxy to expose the properties declared in the interface. Nested projections extend this approach: a getter can return another projection interface representing an association of the root entity.
 

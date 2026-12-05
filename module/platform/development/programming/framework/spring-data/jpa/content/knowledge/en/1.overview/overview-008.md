@@ -1,4 +1,4 @@
-# Learning Sequence and Running Business Model Across the Documentation
+# Learning sequence and the recurring domain model
 
 Spring Data JPA helps Spring applications work with relational data through repositories. To use it properly, three conceptual layers must be understood: **JPA** defines how entities are mapped and managed; **Hibernate** is typically the default JPA provider configured by Spring Boot; **Spring Data JPA** adds repositories, query derivation, and integration with the Spring ecosystem. Repositories do not replace SQL, database design, or transaction boundaries.
 

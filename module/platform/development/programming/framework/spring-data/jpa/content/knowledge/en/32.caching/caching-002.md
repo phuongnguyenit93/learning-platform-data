@@ -1,4 +1,4 @@
-# Second-Level Cache and Provider-Specific Configuration
+# Second-level cache and provider-specific configuration
 
 The JPA second-level cache (L2 cache) stores entity state at a broader scope than a single `EntityManager`. As a result, multiple persistence contexts within the same application can reuse previously read data without querying the database every time.
 

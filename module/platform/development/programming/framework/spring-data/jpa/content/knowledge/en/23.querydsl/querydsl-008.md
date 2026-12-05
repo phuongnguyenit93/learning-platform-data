@@ -1,4 +1,4 @@
-# Binding Web Filters with QuerydslBinderCustomizer
+# Binding web filters with QuerydslBinderCustomizer
 
 ## 1. Why Customize Binding?
 

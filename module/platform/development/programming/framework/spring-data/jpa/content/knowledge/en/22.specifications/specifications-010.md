@@ -1,4 +1,4 @@
-# Separating Filter Predicates from Fetch Joins and Count Query Logic in Spring Data JPA
+# Separating filter predicates from fetch joins and count queries
 
 When building a paginated list, a query often has to solve three distinct tasks: deciding which entities match, loading which associations to display, and counting total matching entities. Merging all three into a single JPQL query with a collection fetch join can cause SQL row multiplication, wrong counts, or Hibernate falling back to in-memory pagination.
 

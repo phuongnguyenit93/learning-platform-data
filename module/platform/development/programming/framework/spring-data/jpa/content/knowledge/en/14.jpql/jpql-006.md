@@ -1,4 +1,4 @@
-# JOIN FETCH and How It Differs from Joins Used for Filtering
+# JOIN FETCH vs filtering joins
 
 ## 1. Two Different Purposes of JOIN
 

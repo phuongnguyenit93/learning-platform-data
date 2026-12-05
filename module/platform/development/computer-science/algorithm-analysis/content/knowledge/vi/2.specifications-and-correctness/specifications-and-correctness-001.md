@@ -28,15 +28,15 @@ Không nên xem đặc tả là phần văn bản phụ được viết sau khi 
 
 Ta có thể mô tả một bài toán bằng các thành phần sau:
 
-- (D): tập hợp tất cả dữ liệu có thể được biểu diễn ở dạng đầu vào.
-- (P(x)): vị từ xác định đầu vào (x) có hợp lệ hay không.
-- (D_P = \{x \in D \mid P(x)\}\): miền đầu vào hợp lệ.
-- (R): tập hợp các kết quả có thể được biểu diễn.
-- (Q(x, y)): vị từ cho biết kết quả (y) có đáp ứng yêu cầu đối với đầu vào (x) hay không.
+- \(D\): tập hợp tất cả dữ liệu có thể được biểu diễn ở dạng đầu vào.
+- \(P(x)\): vị từ xác định đầu vào \(x\) có hợp lệ hay không.
+- \(D_P = \{x \in D \mid P(x)\}\): miền đầu vào hợp lệ.
+- \(R\): tập hợp các kết quả có thể được biểu diễn.
+- \(Q(x, y)\): vị từ cho biết kết quả \(y\) có đáp ứng yêu cầu đối với đầu vào \(x\) hay không.
 
-Với mỗi đầu vào hợp lệ (x), thuật toán phải tạo ra một kết quả (y) sao cho (Q(x,y)) đúng. Trong bài toán có một kết quả duy nhất, yêu cầu có thể được mô hình hóa bằng hàm (f: D_P \rightarrow R), với (y=f(x)). Trong bài toán có nhiều kết quả chấp nhận được, ta thường mô tả bằng quan hệ (Q) thay vì ép đầu ra phải bằng một giá trị duy nhất.
+Với mỗi đầu vào hợp lệ \(x\), thuật toán phải tạo ra một kết quả \(y\) sao cho \(Q(x,y)\) đúng. Trong bài toán có một kết quả duy nhất, yêu cầu có thể được mô hình hóa bằng hàm \(f: D_P \rightarrow R\), với \(y=f(x)\). Trong bài toán có nhiều kết quả chấp nhận được, ta thường mô tả bằng quan hệ \(Q\) thay vì ép đầu ra phải bằng một giá trị duy nhất.
 
-Ví dụ, với bài toán tìm một đường đi từ đỉnh (s) đến đỉnh (t), có thể có nhiều đường đi hợp lệ. Đặc tả cần nói rõ chỉ cần trả về một đường đi bất kỳ, hay phải trả về đường đi ngắn nhất, hay phải chọn đường đi theo một quy tắc phá hòa cụ thể. Nếu chỉ cần một đường đi bất kỳ, nhiều kết quả khác nhau vẫn có thể cùng thỏa mãn đặc tả.
+Ví dụ, với bài toán tìm một đường đi từ đỉnh \(s\) đến đỉnh \(t\), có thể có nhiều đường đi hợp lệ. Đặc tả cần nói rõ chỉ cần trả về một đường đi bất kỳ, hay phải trả về đường đi ngắn nhất, hay phải chọn đường đi theo một quy tắc phá hòa cụ thể. Nếu chỉ cần một đường đi bất kỳ, nhiều kết quả khác nhau vẫn có thể cùng thỏa mãn đặc tả.
 
 ### 2.1. Điều kiện trước và điều kiện sau
 
@@ -50,12 +50,12 @@ Một hợp đồng thường được viết dưới dạng bộ ba Hoare:
 \{P\}\ A\ \{Q\}
 \]
 
-Trong đó (P) là điều kiện trước, (A) là thuật toán hoặc chương trình, còn (Q) là điều kiện sau. Cách viết này có nghĩa: nếu (P) đúng trước khi chạy (A), và (A) kết thúc, thì (Q) phải đúng sau khi chạy.
+Trong đó \(P\) là điều kiện trước, \(A\) là thuật toán hoặc chương trình, còn \(Q\) là điều kiện sau. Cách viết này có nghĩa: nếu \(P\) đúng trước khi chạy \(A\), và \(A\) kết thúc, thì \(Q\) phải đúng sau khi chạy.
 
 Ví dụ với phép tính tổng các số nguyên trong mảng:
 
-- Điều kiện trước: (A) là một dãy hữu hạn gồm các số nguyên biểu diễn được trong kiểu dữ liệu đã chọn.
-- Điều kiện sau: kết quả (s) bằng tổng toán học của mọi phần tử trong (A).
+- Điều kiện trước: \(A\) là một dãy hữu hạn gồm các số nguyên biểu diễn được trong kiểu dữ liệu đã chọn.
+- Điều kiện sau: kết quả \(s\) bằng tổng toán học của mọi phần tử trong \(A\).
 
 \[
 \{A \text{ là dãy số nguyên hợp lệ}\}\ 
@@ -82,26 +82,26 @@ Một mô tả đầu vào tốt cần nhiều hơn tên biến và kiểu dữ 
 
 Ghi rõ đầu vào là số đơn, chuỗi, mảng, ma trận, cây, đồ thị, bản ghi hay cấu trúc kết hợp. Nếu là cấu trúc lồng nhau, cần mô tả cả hình dạng và quan hệ giữa các phần.
 
-Ví dụ “ma trận số nguyên” chưa đủ để mô tả một ma trận vuông. Nếu thuật toán cần ma trận vuông cấp (n), đặc tả phải yêu cầu có đúng (n) hàng và mỗi hàng có đúng (n) phần tử. Với đồ thị, cần xác định cách biểu diễn đỉnh và cạnh, đồ thị có hướng hay vô hướng, có cho phép cạnh song song hoặc khuyên hay không.
+Ví dụ “ma trận số nguyên” chưa đủ để mô tả một ma trận vuông. Nếu thuật toán cần ma trận vuông cấp \(n\), đặc tả phải yêu cầu có đúng \(n\) hàng và mỗi hàng có đúng \(n\) phần tử. Với đồ thị, cần xác định cách biểu diễn đỉnh và cạnh, đồ thị có hướng hay vô hướng, có cho phép cạnh song song hoặc khuyên hay không.
 
 ### 3.2. Miền giá trị và giới hạn
 
 Nêu rõ giá trị tối thiểu, tối đa, dấu, độ chính xác và các giới hạn về kích thước. Chẳng hạn:
 
-- (n) là số nguyên và (1 \le n \le 10^6).
-- Mỗi phần tử (a_i) thuộc đoạn ([-10^9, 10^9]).
+- \(n\) là số nguyên và \(1 \le n \le 10^6\).
+- Mỗi phần tử \(a_i\) thuộc đoạn \([-10^9, 10^9]\).
 - Chuỗi đầu vào có tối đa 4.096 ký tự Unicode.
 - Trọng số cạnh là số không âm.
 
-Giới hạn giá trị có thể ảnh hưởng trực tiếp đến lựa chọn kiểu số và độ phức tạp. Nếu tổng của (n) số có thể vượt phạm vi của kiểu số nguyên 32 bit, dùng kiểu 32 bit có thể gây tràn số dù công thức toán học đúng. Nếu (n) có thể rất lớn, một thuật toán (O(n^2)) có thể không đáp ứng giới hạn thời gian.
+Giới hạn giá trị có thể ảnh hưởng trực tiếp đến lựa chọn kiểu số và độ phức tạp. Nếu tổng của \(n\) số có thể vượt phạm vi của kiểu số nguyên 32 bit, dùng kiểu 32 bit có thể gây tràn số dù công thức toán học đúng. Nếu \(n\) có thể rất lớn, một thuật toán \(O(n^2)\) có thể không đáp ứng giới hạn thời gian.
 
 ### 3.3. Ràng buộc giữa các thành phần
 
 Một số điều kiện không thể diễn đạt bằng cách kiểm tra từng giá trị riêng lẻ. Chúng mô tả quan hệ giữa nhiều phần của đầu vào, ví dụ:
 
-- Hai mảng (A) và (B) có cùng độ dài.
-- Mảng (A) đã được sắp xếp không giảm.
-- Trong một cây có (n) đỉnh, số cạnh bằng (n-1) và đồ thị liên thông.
+- Hai mảng \(A\) và \(B\) có cùng độ dài.
+- Mảng \(A\) đã được sắp xếp không giảm.
+- Trong một cây có \(n\) đỉnh, số cạnh bằng \(n-1\) và đồ thị liên thông.
 - Mỗi mã định danh trong danh sách là duy nhất.
 - Tổng số lượng của các nhóm không vượt quá giới hạn tài nguyên.
 
@@ -123,9 +123,9 @@ Không nên mặc định rằng `0`, `null`, trường bị bỏ qua và trư�
 
 ### 3.5. Kích thước và mô hình tài nguyên
 
-Đối với phân tích thuật toán, cần xác định kích thước đầu vào được đo bằng gì. Với mảng, kích thước thường là số phần tử (n). Với đồ thị, cần ít nhất số đỉnh (V) và số cạnh (E). Với chuỗi, có thể cần phân biệt số byte, số điểm mã Unicode hoặc số ký tự theo quy ước của bài toán.
+Đối với phân tích thuật toán, cần xác định kích thước đầu vào được đo bằng gì. Với mảng, kích thước thường là số phần tử \(n\). Với đồ thị, cần ít nhất số đỉnh \(V\) và số cạnh \(E\). Với chuỗi, có thể cần phân biệt số byte, số điểm mã Unicode hoặc số ký tự theo quy ước của bài toán.
 
-Nếu dữ liệu có nhiều chiều, không nên gộp tất cả thành một biến kích thước khi điều đó che mất cấu trúc chi phí. Ví dụ, một thuật toán trên đồ thị có thể có thời gian phụ thuộc vào cả (V) và (E). Một thuật toán xử lý ma trận có thể phụ thuộc vào số hàng (r), số cột (c), hoặc tích (rc).
+Nếu dữ liệu có nhiều chiều, không nên gộp tất cả thành một biến kích thước khi điều đó che mất cấu trúc chi phí. Ví dụ, một thuật toán trên đồ thị có thể có thời gian phụ thuộc vào cả \(V\) và \(E\). Một thuật toán xử lý ma trận có thể phụ thuộc vào số hàng \(r\), số cột \(c\), hoặc tích \(rc\).
 
 Giới hạn tài nguyên cũng có thể là một phần của hợp đồng: kích thước tối đa, dung lượng bộ nhớ cho phép, giới hạn số bản ghi hoặc giới hạn kích thước mỗi bản ghi. Những giới hạn này cần được thống nhất với môi trường thực thi và mục tiêu phân tích.
 
@@ -192,8 +192,8 @@ Một đặc tả rõ ràng có thể là:
 
 **Đầu vào**
 
-- Mảng (A) gồm (n) số nguyên.
-- (1 \le n \le 10^6).
+- Mảng \(A\) gồm \(n\) số nguyên.
+- \(1 \le n \le 10^6\).
 - Mỗi phần tử thuộc miền số nguyên được biểu diễn an toàn bởi kiểu số mà cài đặt sử dụng.
 
 **Điều kiện trước**
@@ -204,8 +204,8 @@ n \ge 1 \quad \land \quad \forall i,\ A[i] \in \mathbb{Z}
 
 **Đầu ra**
 
-- Trả về một số nguyên (m).
-- (m) bằng giá trị lớn nhất xuất hiện trong (A).
+- Trả về một số nguyên \(m\).
+- \(m\) bằng giá trị lớn nhất xuất hiện trong \(A\).
 
 **Điều kiện sau**
 
@@ -219,15 +219,15 @@ Mảng rỗng bị loại khỏi miền hợp lệ. Một hợp đồng khác c�
 
 ### 6.2. Tìm kiếm nhị phân và quy tắc chọn chỉ số
 
-Yêu cầu ban đầu: “Tìm (x) trong mảng đã sắp xếp.” Ta cần làm rõ chiều sắp xếp, quy ước chỉ số, trường hợp không tìm thấy và cách xử lý phần tử trùng lặp.
+Yêu cầu ban đầu: “Tìm \(x\) trong mảng đã sắp xếp.” Ta cần làm rõ chiều sắp xếp, quy ước chỉ số, trường hợp không tìm thấy và cách xử lý phần tử trùng lặp.
 
 Một đặc tả cụ thể:
 
 **Đầu vào**
 
-- Mảng (A) gồm (n \ge 0) số nguyên, đánh chỉ số từ 0.
-- (A) được sắp xếp không giảm: (A[i] \le A[i+1]) với mọi (0 \le i < n-1).
-- Giá trị cần tìm là số nguyên (x).
+- Mảng \(A\) gồm \(n \ge 0\) số nguyên, đánh chỉ số từ 0.
+- \(A\) được sắp xếp không giảm: \(A[i] \le A[i+1]\) với mọi \(0 \le i < n-1\).
+- Giá trị cần tìm là số nguyên \(x\).
 
 **Điều kiện trước**
 
@@ -237,18 +237,18 @@ Một đặc tả cụ thể:
 
 **Đầu ra**
 
-- Trả về chỉ số nhỏ nhất (k) sao cho (A[k]=x), nếu có.
-- Trả về `-1` nếu không có phần tử nào bằng (x).
+- Trả về chỉ số nhỏ nhất \(k\) sao cho \(A[k]=x\), nếu có.
+- Trả về `-1` nếu không có phần tử nào bằng \(x\).
 
 **Điều kiện sau**
 
-Nếu (k=-1), thì:
+Nếu \(k=-1\), thì:
 
 \[
 \forall i \in [0,n-1],\ A[i] \ne x
 \]
 
-Nếu (k \ne -1), thì:
+Nếu \(k \ne -1\), thì:
 
 \[
 0 \le k < n \quad \land \quad A[k]=x
@@ -260,22 +260,22 @@ Và vì cần chỉ số nhỏ nhất:
 k=0 \quad \lor \quad A[k-1] < x
 \]
 
-Điều kiện cuối cùng làm rõ hành vi khi có nhiều phần tử bằng (x). Một thuật toán chỉ trả về một vị trí bất kỳ có thể đúng với yêu cầu yếu hơn, nhưng chưa đủ để đáp ứng đặc tả này.
+Điều kiện cuối cùng làm rõ hành vi khi có nhiều phần tử bằng \(x\). Một thuật toán chỉ trả về một vị trí bất kỳ có thể đúng với yêu cầu yếu hơn, nhưng chưa đủ để đáp ứng đặc tả này.
 
-Điểm cần chú ý về chi phí: kiểm tra toàn bộ mảng đã sắp xếp cần (O(n)) thời gian. Nếu thuật toán tìm kiếm nhị phân được cam kết chạy (O(\log n)), hợp đồng thường đặt việc bảo đảm thứ tự mảng lên bên gọi hoặc thực hiện kiểm tra ở một ranh giới khác. Không thể vừa yêu cầu thuật toán tự kiểm tra mọi phần tử ở mỗi lần gọi, vừa tuyên bố tổng thời gian của toàn bộ thao tác là (O(\log n)).
+Điểm cần chú ý về chi phí: kiểm tra toàn bộ mảng đã sắp xếp cần \(O(n)\) thời gian. Nếu thuật toán tìm kiếm nhị phân được cam kết chạy \(O(\log n)\), hợp đồng thường đặt việc bảo đảm thứ tự mảng lên bên gọi hoặc thực hiện kiểm tra ở một ranh giới khác. Không thể vừa yêu cầu thuật toán tự kiểm tra mọi phần tử ở mỗi lần gọi, vừa tuyên bố tổng thời gian của toàn bộ thao tác là \(O(\log n)\).
 
 ### 6.3. Kiểm tra một khoảng thời gian
 
-Giả sử đầu vào gồm thời điểm bắt đầu (s) và kết thúc (e). Yêu cầu “kiểm tra khoảng thời gian hợp lệ” vẫn mơ hồ nếu chưa biết quy ước biên.
+Giả sử đầu vào gồm thời điểm bắt đầu \(s\) và kết thúc \(e\). Yêu cầu “kiểm tra khoảng thời gian hợp lệ” vẫn mơ hồ nếu chưa biết quy ước biên.
 
 Ta có thể chọn đặc tả:
 
-- (s) và (e) là hai thời điểm hợp lệ, cùng được biểu diễn theo UTC.
-- Khoảng thời gian được hiểu là nửa kín ([s,e)): bao gồm thời điểm bắt đầu và không bao gồm thời điểm kết thúc.
-- Điều kiện hợp lệ là (s < e).
-- Đầu ra là `true` khi (s < e), ngược lại là `false`.
+- \(s\) và \(e\) là hai thời điểm hợp lệ, cùng được biểu diễn theo UTC.
+- Khoảng thời gian được hiểu là nửa kín \([s,e)\): bao gồm thời điểm bắt đầu và không bao gồm thời điểm kết thúc.
+- Điều kiện hợp lệ là \(s < e\).
+- Đầu ra là `true` khi \(s < e\), ngược lại là `false`.
 
-Quy ước nửa kín giúp hai khoảng liên tiếp ([a,b)) và ([b,c)) không bị xem là chồng lấn tại thời điểm (b). Nếu bài toán dùng khoảng đóng ([s,e]), kết quả ở ranh giới sẽ khác. Vì vậy, quy ước biên là một phần của đặc tả chứ không phải chi tiết tùy ý trong cài đặt.
+Quy ước nửa kín giúp hai khoảng liên tiếp \([a,b)\) và \([b,c)\) không bị xem là chồng lấn tại thời điểm \(b\). Nếu bài toán dùng khoảng đóng \([s,e]\), kết quả ở ranh giới sẽ khác. Vì vậy, quy ước biên là một phần của đặc tả chứ không phải chi tiết tùy ý trong cài đặt.
 
 ## 7. Từ đặc tả đến kiểm tra dữ liệu
 
@@ -285,7 +285,7 @@ Kiểm tra dữ liệu (*validation*) là quá trình xác minh đầu vào th�
 - **Tại giao diện giữa các thành phần:** xác nhận các tiền điều kiện quan trọng khi dữ liệu đến từ một thành phần khác có mức tin cậy hoặc hợp đồng khác.
 - **Bên trong thuật toán:** duy trì các bất biến và có thể kiểm tra những giả định cục bộ khi điều đó hữu ích cho độ tin cậy hoặc gỡ lỗi.
 
-Không phải mọi tiền điều kiện đều cần được quét lại ở mọi lần gọi. Nếu một hàm nhận mảng đã sắp xếp và được dùng trong một chương trình có ranh giới kiểm tra rõ ràng, việc quét toàn bộ mảng trước mỗi lần tìm kiếm nhị phân sẽ làm thay đổi chi phí từ (O(\log n)) thành (O(n)). Hợp đồng có thể quy định bên gọi phải cung cấp mảng đã sắp xếp; một thành phần tạo mảng sẽ chịu trách nhiệm bảo đảm thuộc tính đó.
+Không phải mọi tiền điều kiện đều cần được quét lại ở mọi lần gọi. Nếu một hàm nhận mảng đã sắp xếp và được dùng trong một chương trình có ranh giới kiểm tra rõ ràng, việc quét toàn bộ mảng trước mỗi lần tìm kiếm nhị phân sẽ làm thay đổi chi phí từ \(O(\log n)\) thành \(O(n)\). Hợp đồng có thể quy định bên gọi phải cung cấp mảng đã sắp xếp; một thành phần tạo mảng sẽ chịu trách nhiệm bảo đảm thuộc tính đó.
 
 Tuy nhiên, không nên dùng “bên gọi phải bảo đảm” để bỏ qua việc xác định trách nhiệm. Đặc tả cần chỉ ra bên nào bảo đảm điều kiện và điều gì xảy ra nếu điều kiện bị vi phạm. Với dữ liệu đến từ người dùng hoặc mạng, không thể mặc định dữ liệu đã đáng tin cậy chỉ vì một thuật toán phía sau cần dữ liệu hợp lệ.
 
@@ -310,7 +310,7 @@ Không nên âm thầm sửa dữ liệu theo một quy tắc mà người gọi
 - **Chia cho 0:** đây là đầu vào không hợp lệ, một trường hợp cần trả trạng thái riêng hay một phép toán có quy ước đặc biệt?
 - **Giá trị cực biên:** phép cộng, nhân, lấy trị tuyệt đối hoặc đổi dấu có an toàn ở giá trị nhỏ nhất/lớn nhất của kiểu hay không?
 
-Ví dụ, nếu đầu vào là hai số nguyên 64 bit và yêu cầu tính tích, chỉ nói “trả về tích (a \times b)” chưa đủ khi tích có thể vượt miền 64 bit. Đặc tả cần chọn cách xử lý: giới hạn miền đầu vào để tích luôn biểu diễn được, dùng số nguyên độ chính xác tùy ý, trả lỗi tràn số hoặc định nghĩa rõ phép tính theo modulo.
+Ví dụ, nếu đầu vào là hai số nguyên 64 bit và yêu cầu tính tích, chỉ nói “trả về tích \(a \times b\)” chưa đủ khi tích có thể vượt miền 64 bit. Đặc tả cần chọn cách xử lý: giới hạn miền đầu vào để tích luôn biểu diễn được, dùng số nguyên độ chính xác tùy ý, trả lỗi tràn số hoặc định nghĩa rõ phép tính theo modulo.
 
 ## 8. Dùng đặc tả để thiết kế trường hợp kiểm thử
 
@@ -344,7 +344,7 @@ Khi viết kiểm thử, nên diễn đạt kỳ vọng theo điều kiện sau 
 
 **Bỏ sót trường hợp biên.** Không nói rõ mảng rỗng, danh sách một phần tử, giá trị âm, dữ liệu cực lớn hoặc phần tử trùng lặp có được phép hay không. Hậu quả là các cài đặt có hành vi không thống nhất.
 
-**Nhầm dữ liệu không hợp lệ với bài toán không có lời giải.** Một đồ thị hợp lệ nhưng không có đường đi từ (s) đến (t) khác với một cấu trúc đồ thị sai định dạng hoặc vi phạm điều kiện đầu vào.
+**Nhầm dữ liệu không hợp lệ với bài toán không có lời giải.** Một đồ thị hợp lệ nhưng không có đường đi từ \(s\) đến \(t\) khác với một cấu trúc đồ thị sai định dạng hoặc vi phạm điều kiện đầu vào.
 
 **Dùng từ ngữ định tính mà không định nghĩa.** Những từ như “nhanh”, “gần nhất”, “đầu tiên”, “duy nhất”, “hợp lệ” cần có tiêu chí đo hoặc quy tắc cụ thể.
 
@@ -418,26 +418,26 @@ Một hàm nhận danh sách số và trả về “số đứng thứ hai”. H
 
 Một thuật toán nhận mảng số nguyên và trả về số lượng phần tử dương. Hãy viết điều kiện sau bằng lời và bằng ký hiệu toán học.
 
-**Đáp án tham khảo:** Nếu kết quả là (c), thì (c) bằng số chỉ số (i) trong miền (0 \le i < n) thỏa mãn (A[i] > 0):
+**Đáp án tham khảo:** Nếu kết quả là \(c\), thì \(c\) bằng số chỉ số \(i\) trong miền \(0 \le i < n\) thỏa mãn \(A[i] > 0\):
 
 \[
 c = \left|\{i \mid 0 \le i < n \land A[i] > 0\}\right|
 \]
 
-Điều kiện trước cần nêu (A) là một dãy hữu hạn các số nguyên và xác định rõ miền giá trị nếu kiểu biểu diễn có giới hạn.
+Điều kiện trước cần nêu \(A\) là một dãy hữu hạn các số nguyên và xác định rõ miền giá trị nếu kiểu biểu diễn có giới hạn.
 
 ### Bài 3: Phân biệt hai trường hợp
 
-Một hàm tìm đường đi nhận đồ thị và hai đỉnh (s,t). Hãy nêu một ví dụ đầu vào không hợp lệ và một ví dụ đầu vào hợp lệ nhưng không có lời giải.
+Một hàm tìm đường đi nhận đồ thị và hai đỉnh \(s,t\). Hãy nêu một ví dụ đầu vào không hợp lệ và một ví dụ đầu vào hợp lệ nhưng không có lời giải.
 
-**Đáp án tham khảo:** Đầu vào không hợp lệ có thể là đồ thị tham chiếu đến một đỉnh không tồn tại, trong khi đặc tả yêu cầu mọi đầu mút cạnh phải thuộc tập đỉnh. Đầu vào hợp lệ nhưng không có lời giải có thể là đồ thị gồm hai thành phần liên thông tách biệt, trong đó (s) thuộc thành phần thứ nhất và (t) thuộc thành phần thứ hai.
+**Đáp án tham khảo:** Đầu vào không hợp lệ có thể là đồ thị tham chiếu đến một đỉnh không tồn tại, trong khi đặc tả yêu cầu mọi đầu mút cạnh phải thuộc tập đỉnh. Đầu vào hợp lệ nhưng không có lời giải có thể là đồ thị gồm hai thành phần liên thông tách biệt, trong đó \(s\) thuộc thành phần thứ nhất và \(t\) thuộc thành phần thứ hai.
 
 ## 12. Kết nối với phân tích thuật toán
 
-Đặc tả quyết định tập đầu vào mà ta cần phân tích. Khi nói một thuật toán có thời gian (O(n \log n)), ta phải biết (n) đo đại lượng nào và đầu vào nào thuộc miền hợp lệ. Với đồ thị, (V) và (E) thường là hai biến độc lập cần giữ lại. Với ma trận, số hàng và số cột có thể ảnh hưởng khác nhau đến chi phí.
+Đặc tả quyết định tập đầu vào mà ta cần phân tích. Khi nói một thuật toán có thời gian \(O(n \log n)\), ta phải biết \(n\) đo đại lượng nào và đầu vào nào thuộc miền hợp lệ. Với đồ thị, \(V\) và \(E\) thường là hai biến độc lập cần giữ lại. Với ma trận, số hàng và số cột có thể ảnh hưởng khác nhau đến chi phí.
 
 Đặc tả đầu ra cũng ảnh hưởng đến độ phức tạp. Trả về một phần tử thỏa điều kiện có thể rẻ hơn trả về tất cả phần tử; tìm một đường đi có thể khác chi phí so với tìm đường đi ngắn nhất; trả về một đáp án tối ưu bất kỳ có thể khác với việc áp dụng thêm quy tắc phá hòa. Vì vậy, không thể phân tích độ phức tạp một cách đáng tin cậy nếu chưa biết chính xác kết quả nào được chấp nhận.
 
-Cuối cùng, chi phí xác thực đầu vào cần được đặt đúng chỗ trong mô hình. Nếu mỗi lần gọi phải kiểm tra (n) phần tử, chi phí đó là (O(n)). Nếu dữ liệu đã được xác thực một lần và nhiều thao tác sau dùng chung bảo đảm ấy, chi phí kiểm tra có thể được phân bổ cho giai đoạn chuẩn bị. Cách tính nào phù hợp phụ thuộc vào hợp đồng và kịch bản sử dụng thực tế.
+Cuối cùng, chi phí xác thực đầu vào cần được đặt đúng chỗ trong mô hình. Nếu mỗi lần gọi phải kiểm tra \(n\) phần tử, chi phí đó là \(O(n)\). Nếu dữ liệu đã được xác thực một lần và nhiều thao tác sau dùng chung bảo đảm ấy, chi phí kiểm tra có thể được phân bổ cho giai đoạn chuẩn bị. Cách tính nào phù hợp phụ thuộc vào hợp đồng và kịch bản sử dụng thực tế.
 
 Một đặc tả tốt giúp ba hoạt động khớp với nhau: người gọi biết phải cung cấp gì, người triển khai biết phải bảo đảm điều gì, và người phân tích biết cần chứng minh cũng như đo chi phí trên miền dữ liệu nào. Đó là nền tảng để đánh giá một thuật toán vừa đúng với yêu cầu, vừa phù hợp với quy mô đầu vào.

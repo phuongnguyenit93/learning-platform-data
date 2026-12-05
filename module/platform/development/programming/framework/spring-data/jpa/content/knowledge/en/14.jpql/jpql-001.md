@@ -1,4 +1,4 @@
-# JPQL Queries Entities and Attributes Instead of Tables and Columns
+# JPQL queries over Entities and attributes instead of tables and columns
 
 ## 1. Objectives
 

@@ -1,3 +1,3 @@
-menuLevel1: SQL thuần
-menuLevel2: Khai báo @Query với nativeQuery và khả năng dùng @NativeQuery theo phiên bản
+menuLevel1: Native SQL Queries
+menuLevel2: Declaring @Query(nativeQuery = true) and version-specific @NativeQuery
 status: TRANSLATE

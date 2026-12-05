@@ -1,4 +1,4 @@
-# Setting Up Data and Measurements Before Optimization
+# Establishing baselines and benchmarks before optimizing
 
 **Module:** Spring Data JPA  
 **Knowledge Group:** Caching

@@ -1,4 +1,4 @@
-# Single Return Types, Optional, and Multiple Results
+# Single-result, Optional, and multi-result return types
 
 ## Objectives
 

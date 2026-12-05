@@ -1,4 +1,4 @@
-# Multi-Tenancy Models by Database, Schema, or tenant_id
+# Multi-tenancy models: database, schema, and discriminator tenant_id
 
 **Module:** Spring Data JPA  
 **Knowledge Group:** Multiple Data Sources

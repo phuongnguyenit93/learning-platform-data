@@ -1,4 +1,4 @@
-# Natural IDs and Hibernate-Specific Lookup Capabilities
+# Natural IDs and Hibernate-specific natural-ID lookup
 
 A natural key (or natural ID) is one or more business attributes that uniquely identify a record, such as a book's ISBN, a country code, a SKU, or an email address within a tenant. A primary key is typically a system-managed technical identifier, such as an auto-generated `Long`.
 

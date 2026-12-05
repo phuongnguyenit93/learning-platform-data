@@ -1,4 +1,4 @@
-# Database Functions, FUNCTION, and Portability Limits in Spring Data JPA
+# Database functions, FUNCTION, and portability limits
 
 ## 1. Why Do JPA Queries Need to Call Database Functions?
 

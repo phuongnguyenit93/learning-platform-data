@@ -1,4 +1,4 @@
-# Lock Timeouts, Deadlocks, and Database-Specific Differences
+# Lock timeouts, deadlocks, and database-specific behavior
 
 ## 1. Objectives
 

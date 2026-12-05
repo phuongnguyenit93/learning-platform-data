@@ -1,4 +1,4 @@
-# Partitioning Repository Packages with entityManagerFactoryRef and transactionManagerRef
+# Scoping Repository packages with entityManagerFactoryRef and transactionManagerRef
 
 When a Spring Data JPA application connects to multiple databases, each repository group needs to know the exact DataSource, EntityManagerFactory, and transaction manager it uses. If Spring Data is left to choose by default bean names, repositories may end up pointing to the same persistence unit, or Spring may fail to resolve the right bean when multiple candidates exist.
 

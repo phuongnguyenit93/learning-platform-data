@@ -1,4 +1,4 @@
-# What Is Spring Data JPA and What Data Access Problems Does It Solve?
+# What Spring Data JPA is and what data-access problems it solves
 
 ## 1. Context: Why Does an Application Need a Data Access Layer?
 

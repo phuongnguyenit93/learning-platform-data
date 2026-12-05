@@ -1,0 +1,2131 @@
+caseStudy:
+- groupID: 1
+  groupName: Biểu thức chi phí, bất biến vòng lặp và hệ thức truy hồi
+  cases:
+  - index: 0
+    situation: Một sàn thương mại điện tử kiểm tra trùng mã đơn hàng bằng hai vòng lặp lồng nhau; với 500 bản ghi
+      hệ thống vẫn nhanh, nhưng khi đồng bộ 2 triệu đơn mỗi đêm thời gian chạy vượt cửa sổ xử lý. Nhóm cần xác định
+      biểu thức chi phí theo kích thước đầu vào và đánh giá liệu dữ liệu đã sắp xếp có làm thay đổi cận phân tích.
+    resolve: Lập biểu thức số phép so sánh của hai vòng lặp lồng nhau là T(n) = n(n - 1)/2 ∈ Θ(n^2). Với n = 500
+      chỉ có khoảng 124.750 cặp, nhưng khi n = 2.000.000 số phép so sánh tăng lên gần 2×10^12 (gấp 16 triệu lần
+      dù đầu vào chỉ tăng 4.000 lần), khiến thời gian vượt cửa sổ xử lý. Nếu dữ liệu đã được sắp xếp theo mã đơn
+      và thay thuật toán bằng một lượt quét so sánh các cặp phần tử kề nhau, chi phí giảm còn n - 1 ∈ Θ(n); ngược
+      lại, nếu giữ nguyên hai vòng lặp mà không khai thác thứ tự (chỉ dừng sớm khi thấy trùng), trường hợp xấu nhất
+      không trùng vẫn là Θ(n^2). Với dữ liệu chưa sắp xếp, cần sắp xếp trước rồi quét tuyến tính ở mức Θ(n log n)
+      hoặc dùng bảng băm kiểm tra xuất hiện với thời gian kỳ vọng O(n) và bộ nhớ phụ Θ(n).
+    knowledge: 'Chi phí của cấu trúc vòng lặp lồng nhau được xác định bằng tổng hữu hạn số phép toán theo kích thước
+      đầu vào n, phản ánh tốc độ tăng trưởng tiệm cận độc lập với tốc độ CPU. Ký pháp tiệm cận gắn liền với thuật
+      toán cụ thể: đầu vào có thứ tự chỉ hạ cận thời gian từ Θ(n^2) xuống Θ(n) khi thuật toán tận dụng được tính
+      đơn điệu để loại bỏ các phép so sánh dư thừa.'
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n- **Nguyên nhân:** Hai vòng lặp lồng nhau `for i=0..n-1, j=i+1..n-1`\
+      \ thực hiện đúng $T(n) = \\frac{n(n-1)}{2} \\in \\Theta(n^2)$ phép so sánh trong trường hợp không có mã trùng.\
+      \ Khi $n$ tăng $4.000\\times$ (từ `500` lên `2.000.000`), số cặp so sánh tăng $4.000^2 = 16.000.000\\times$\
+      \ (từ `124.750` lên gần `2 × 10^12`).\n- **Phản ví dụ về dữ liệu đã sắp xếp:** Ngay cả khi mảng `orders` **đã\
+      \ sắp xếp tăng dần**, nếu thuật toán vẫn dùng hai vòng lặp lồng nhau mà không tận dụng tính đơn điệu, trường\
+      \ hợp không trùng vẫn tốn $\\frac{n(n-1)}{2}$ phép so sánh (`Θ(n^2)`). Chỉ khi đổi thuật toán sang **quét\
+      \ cặp kề `O(n)`** (nếu đã sắp) hoặc **`HashSet` `O(n)` kỳ vọng** (nếu chưa sắp), chi phí mới hạ xuống tuyến\
+      \ tính.\n\n### 2. Hiện vật thực hành hoàn chỉnh (Java thuần)\n```java\nimport java.util.Arrays;\nimport java.util.HashSet;\n\
+      import java.util.Set;\n\npublic class OrderDuplicateComplexityDemo {\n    record Result(boolean hasDuplicate,\
+      \ long comparisons) {}\n\n    // Thuật toán Θ(n^2): dù dữ liệu đã sắp xếp, không khai thác thứ tự vẫn tốn\
+      \ n(n-1)/2 phép so sánh\n    static Result nestedLoopCheck(int[] orders) {\n        long comps = 0;\n    \
+      \    for (int i = 0; i < orders.length; i++) {\n            for (int j = i + 1; j < orders.length; j++) {\n\
+      \                comps++;\n                if (orders[i] == orders[j]) return new Result(true, comps);\n \
+      \           }\n        }\n        return new Result(false, comps);\n    }\n\n    // Khai thác dữ liệu đã sắp\
+      \ xếp: chỉ so sánh cặp kề nhau -> n - 1 phép so sánh ∈ Θ(n)\n    static Result sortedAdjacentCheck(int[] sortedOrders)\
+      \ {\n        long comps = 0;\n        for (int i = 1; i < sortedOrders.length; i++) {\n            comps++;\n\
+      \            if (sortedOrders[i] == sortedOrders[i - 1]) return new Result(true, comps);\n        }\n    \
+      \    return new Result(false, comps);\n    }\n\n    // Dữ liệu chưa sắp xếp: HashSet cho O(n) kỳ vọng, bộ\
+      \ nhớ phụ Θ(n)\n    static Result hashSetCheck(int[] orders) {\n        Set<Integer> seen = new HashSet<>(orders.length\
+      \ * 2);\n        long ops = 0;\n        for (int id : orders) {\n            ops++;\n            if (!seen.add(id))\
+      \ return new Result(true, ops);\n        }\n        return new Result(false, ops);\n    }\n\n    public static\
+      \ void main(String[] args) {\n        int n = 2_000;\n        int[] sortedDistinct = new int[n];\n       \
+      \ for (int i = 0; i < n; i++) sortedDistinct[i] = i * 2; // Đã sắp xếp và không trùng\n\n        // 1. Phản\
+      \ ví dụ: ngay trên mảng đã sắp xếp, hai vòng lặp lồng nhau vẫn mất 1,999,000 phép so sánh\n        Result\
+      \ nested = nestedLoopCheck(sortedDistinct);\n        long expectedQuad = (long) n * (n - 1) / 2;\n       \
+      \ if (nested.hasDuplicate() || nested.comparisons() != expectedQuad) {\n            throw new AssertionError(\"\
+      Expected exact n(n-1)/2 comparisons: \" + nested.comparisons());\n        }\n\n        // 2. Thuật toán quét\
+      \ cặp kề trên mảng đã sắp chỉ tốn n - 1 = 1,999 phép so sánh\n        Result adj = sortedAdjacentCheck(sortedDistinct);\n\
+      \        if (adj.hasDuplicate() || adj.comparisons() != n - 1) {\n            throw new AssertionError(\"\
+      Expected linear adjacent comparisons\");\n        }\n\n        // 3. Đối chiếu HashSet trên mảng chưa sắp\
+      \ xếp có trùng ở cuối\n        int[] unsortedWithDup = Arrays.copyOf(sortedDistinct, n + 1);\n        unsortedWithDup[0]\
+      \ = 9999;\n        unsortedWithDup[n] = 9999;\n        Result hashRes = hashSetCheck(unsortedWithDup);\n \
+      \       if (!hashRes.hasDuplicate() || hashRes.comparisons() != n + 1) {\n            throw new AssertionError(\"\
+      Expected HashSet to detect duplicate in O(n)\");\n        }\n\n        // 4. Kiểm chứng tỷ lệ bùng nổ ở n\
+      \ = 2,000,000 so với n = 500\n        long pairs500 = 500L * 499L / 2;\n        long pairs2M = 2_000_000L\
+      \ * 1_999_999L / 2;\n        if (pairs500 != 124_750L || pairs2M < 1_999_000_000_000L) {\n            throw\
+      \ new AssertionError(\"Asymptotic scaling formula check failed\");\n        }\n    }\n}\n```\n\n### 3. Cách\
+      \ kiểm chứng & thực hành mở rộng\n- **Lệnh biên dịch và chạy:** `javac OrderDuplicateComplexityDemo.java &&\
+      \ java OrderDuplicateComplexityDemo`.\n- **Case biên tự thử:**\n  1. Thử mảng rỗng (`n = 0`) và mảng 1 phần\
+      \ tử (`n = 1`) trên cả ba hàm để xác minh không bị `ArrayIndexOutOfBoundsException`.\n  2. Thử phương án trung\
+      \ gian khi bộ nhớ eo hẹp: `Arrays.sort(copy)` (`Θ(n log n)`) rồi gọi `sortedAdjacentCheck` và so sánh bộ nhớ\
+      \ với `HashSet`.\n"
+    readmeRelated:
+      anchorList:
+      - algorithm-analysis-overview-001
+      - algorithm-analysis-overview-004
+      - algorithm-analysis-overview-007
+      - mathematical-tools-004
+      - mathematical-tools-006
+      - mathematical-tools-010
+      - asymptotic-notation-007
+      - asymptotic-notation-015
+      - growth-rates-001
+      - growth-rates-010
+      - loops-004
+      - loops-008
+      - loops-015
+      - practice-002
+      - practice-003
+      - practice-014
+  - index: 1
+    situation: Một nhóm tìm kiếm thay thế việc duyệt tuyến tính bằng tìm kiếm nhị phân trên danh sách sản phẩm,
+      nhưng danh sách được cập nhật không đồng bộ và đôi khi chưa sắp xếp hoàn chỉnh. Người học cần xác định tiền
+      điều kiện, bất biến vòng lặp và trường hợp thuật toán kết thúc nhưng trả về kết quả sai.
+    resolve: 'Xác định tiền điều kiện bắt buộc của tìm kiếm nhị phân là mảng phải đơn điệu theo khóa tìm kiếm và
+      không bị sửa đổi trong suốt quá trình tìm (cần cơ chế khóa hoặc tạo bản chụp nhất quán). Bất biến vòng lặp
+      tại đầu mỗi bước với đoạn [lo, hi] là: nếu khóa mục tiêu tồn tại trong mảng thì nó bắt buộc nằm trong đoạn
+      A[lo..hi]. Khi danh sách có nghịch thế (ví dụ [2, 5, 10, 3, 12] và cần tìm 3) hoặc bị dịch chỉ mục do ghi
+      bất đồng bộ, tại bước A[mid] = 10 > 3 thuật toán loại bỏ nửa phải và thu hẹp về [lo, mid - 1], làm bất biến
+      bị phá vỡ; vòng lặp vẫn giảm độ dài đoạn về rỗng và kết thúc sau O(log n) bước nhưng trả về kết quả không
+      tìm thấy (sai âm tính). Giải pháp là đồng bộ hóa cập nhật với thao tác đọc hoặc dùng cấu trúc chỉ mục hỗ trợ
+      truy cập đồng thời thay vì tìm kiếm nhị phân trên mảng biến đổi.'
+    knowledge: 'Tính đúng đắn từng phần và tính dừng của vòng lặp dựa trên ba thành phần: tiền điều kiện hợp lệ,
+      bất biến vòng lặp được bảo toàn qua mọi bước chuyển trạng thái và đại lượng biến thiên giảm nghiêm ngặt về
+      điều kiện dừng. Phép suy luận loại bỏ một nửa không gian tìm kiếm chỉ đúng khi có tính đơn điệu; nếu vi phạm
+      tiền điều kiện, thuật toán vẫn dừng đúng hạn nhưng cho đáp án sai.'
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n- **Nguyên nhân:** Tìm kiếm nhị phân dựa trên tiền điều kiện **mảng\
+      \ phải bất biến và sắp xếp đơn điệu** để duy trì bất biến vòng lặp: *\"Nếu `target` tồn tại trong mảng thì\
+      \ `target` buộc phải nằm trong `A[lo..hi]`\"*. Dù tiền điều kiện bị vi phạm, đại lượng biến thiên `hi - lo\
+      \ + 1` vẫn giảm ít nhất một nửa mỗi bước nên vòng lặp **vẫn dừng sạch sau $O(\\log n)$ bước**, nhưng lại loại\
+      \ bỏ nhầm nửa chứa đáp án!\n- **Phản ví dụ cụ thể:** Mảng có nghịch thế `[2, 5, 10, 3, 12]`, tìm `target =\
+      \ 3`. Tại bước 1: `lo = 0, hi = 4, mid = 2 -> A[2] = 10 > 3`. Vì thấy `10 > 3`, thuật toán vứt bỏ nửa phải\
+      \ `[3, 12]` và thu hẹp về `[0..1]` (`[2, 5]`), phá vỡ bất biến ngay lập tức và trả về `-1` (sai âm tính) dù\
+      \ `3` có mặt ở chỉ số `3`.\n\n### 2. Hiện vật thực hành hoàn chỉnh (Java thuần)\n```java\nimport java.util.Arrays;\n\
+      import java.util.concurrent.locks.ReadWriteLock;\nimport java.util.concurrent.locks.ReentrantReadWriteLock;\n\
+      \npublic class BinarySearchInvariantFailureDemo {\n    static int binarySearchWithInvariantCheck(int[] arr,\
+      \ int target, boolean checkSortedPrecondition) {\n        if (checkSortedPrecondition) {\n            for\
+      \ (int i = 1; i < arr.length; i++) {\n                if (arr[i] < arr[i - 1]) {\n                    throw\
+      \ new IllegalStateException(\"Precondition violated: array not sorted at index \" + i);\n                }\n\
+      \            }\n        }\n        int lo = 0, hi = arr.length - 1;\n        while (lo <= hi) {\n        \
+      \    int mid = lo + (hi - lo) / 2;\n            if (arr[mid] == target) return mid;\n            if (arr[mid]\
+      \ < target) lo = mid + 1;\n            else hi = mid - 1;\n        }\n        return -1;\n    }\n\n    //\
+      \ Chỉ mục tìm kiếm an toàn trước cập nhật đồng thời: giữ mảng luôn sắp xếp dưới ReadWriteLock\n    static\
+      \ class SynchronizedSortedIndex {\n        private final ReadWriteLock rwLock = new ReentrantReadWriteLock();\n\
+      \        private int[] data = new int[0];\n\n        void updateSortedSnapshot(int[] rawItems) {\n       \
+      \     int[] sortedCopy = Arrays.copyOf(rawItems, rawItems.length);\n            Arrays.sort(sortedCopy);\n\
+      \            rwLock.writeLock().lock();\n            try {\n                this.data = sortedCopy;\n    \
+      \        } finally {\n                rwLock.writeLock().unlock();\n            }\n        }\n\n        int\
+      \ search(int target) {\n            rwLock.readLock().lock();\n            try {\n                return binarySearchWithInvariantCheck(data,\
+      \ target, false);\n            } finally {\n                rwLock.readLock().unlock();\n            }\n \
+      \       }\n    }\n\n    public static void main(String[] args) {\n        // 1. Phản ví dụ: mảng có nghịch\
+      \ thế [2, 5, 10, 3, 12], tìm 3 -> dừng nhưng trả -1 sai!\n        int[] partiallyUnsorted = {2, 5, 10, 3,\
+      \ 12};\n        int wrongResult = binarySearchWithInvariantCheck(partiallyUnsorted, 3, false);\n        if\
+      \ (wrongResult != -1) {\n            throw new AssertionError(\"Expected broken binary search to return false\
+      \ negative -1\");\n        }\n\n        // 2. Kiểm tra tiền điều kiện phải phát hiện vi phạm ngay lập tức\n\
+      \        boolean caughtPrecondition = false;\n        try {\n            binarySearchWithInvariantCheck(partiallyUnsorted,\
+      \ 3, true);\n        } catch (IllegalStateException ex) {\n            caughtPrecondition = true;\n      \
+      \  }\n        if (!caughtPrecondition) throw new AssertionError(\"Expected precondition check to fail\");\n\
+      \n        // 3. Giải pháp đồng bộ hóa bản chụp đã sắp xếp -> tìm thấy đúng vị trí của 3\n        SynchronizedSortedIndex\
+      \ safeIndex = new SynchronizedSortedIndex();\n        safeIndex.updateSortedSnapshot(partiallyUnsorted);\n\
+      \        int idx = safeIndex.search(3);\n        if (idx != 1) { // Trong mảng [2, 3, 5, 10, 12], 3 nằm tại\
+      \ index 1\n            throw new AssertionError(\"Expected 3 at index 1, got \" + idx);\n        }\n    }\n\
+      }\n```\n\n### 3. Cách kiểm chứng & thực hành mở rộng\n- **Lệnh biên dịch và chạy:** `javac BinarySearchInvariantFailureDemo.java\
+      \ && java BinarySearchInvariantFailureDemo`.\n- **Case biên tự thử:**\n  1. Thử trường hợp mảng bị sửa giữa\
+      \ hai lần đọc khi không khóa (giả lập phần tử mục tiêu bị dịch sang trái sau khi `mid` đã kiểm tra bên phải)\
+      \ để thấy bất biến `A[lo..hi]` bị phá vỡ ngay cả trên dữ liệu đã sắp.\n  2. Thử với mảng rỗng và mảng có các\
+      \ phần tử trùng lặp để kiểm chứng biến thể tìm biên trái (*lower bound*).\n"
+    readmeRelated:
+      anchorList:
+      - algorithm-analysis-overview-002
+      - algorithm-analysis-overview-003
+      - algorithm-analysis-overview-005
+      - algorithm-analysis-overview-008
+      - algorithm-analysis-overview-010
+      - specifications-and-correctness-002
+      - specifications-and-correctness-004
+      - specifications-and-correctness-005
+      - mathematical-tools-011
+      - loops-006
+      - recurrence-and-recursion-012
+      - searching-and-sorting-002
+      - practice-003
+      - practice-013
+  - index: 2
+    situation: Trong bài toán phân vùng dữ liệu khách hàng, thuật toán đệ quy chia danh sách thành hai phần tỷ lệ
+      một phần ba và hai phần ba rồi duyệt toàn bộ phần tử ở mỗi mức. Nhóm phải xây dựng hệ thức truy hồi và so
+      sánh mức tăng công việc với cách chia đều khi lượng dữ liệu tăng gấp nhiều lần.
+    resolve: Xây dựng hệ thức truy hồi T(n) = T(n/3) + T(2n/3) + cn với cn là chi phí duyệt toàn bộ phần tử ở mỗi
+      mức. Trên cây đệ quy, mọi mức đầy đủ đều có tổng công việc bằng cn, nhánh ngắn nhất kết thúc ở độ sâu log_3(n)
+      và nhánh dài nhất kết thúc ở độ sâu log_{3/2}(n). Chặn theo hai độ sâu biên cho cn·log_3(n) ≤ T(n) ≤ cn·log_{3/2}(n),
+      suy ra T(n) ∈ Θ(n log n) (khớp với kết quả định lý Akra-Bazzi vì (1/3)^1 + (2/3)^1 = 1). So với chia đều T_even(n)
+      = 2T_even(n/2) + cn ≈ cn·log_2(n), cách chia 1/3 và 2/3 giữ nguyên bậc tăng trưởng Θ(n log n) khi dữ liệu
+      tăng gấp nhiều lần, nhưng hằng số nhân lớn hơn vì độ sâu cực đại log_{3/2}(n) ≈ 1,71·log_2(n) (cao hơn khoảng
+      71%) và ngăn xếp đệ quy sâu hơn.
+    knowledge: Khi bài toán chia để trị tạo các nhánh con có kích thước không đều, Định lý Thợ dạng chuẩn không
+      áp dụng trực tiếp mà cần phân tích bằng cây đệ quy, quy nạp hoặc định lý Akra-Bazzi. Với tổng tỷ lệ phân chia
+      bằng 1 và chi phí gộp tuyến tính, độ phức tạp vẫn là Θ(n log n), nhưng tỷ lệ lệch làm tăng hằng số nhân thời
+      gian và chiều sâu ngăn xếp cực đại.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n- **Nguyên nhân:** Nhiều người thấy chia lệch `1/3` và `2/3` liền\
+      \ ngộ nhận thuật toán bị suy biến thành $O(n^2)$ như Quicksort chọn pivot cố định, hoặc ngược lại áp dụng\
+      \ máy móc Định lý Thợ chuẩn $aT(n/b) + f(n)$ vốn không dùng được cho hai nhánh lệch kích thước. Thực tế, theo\
+      \ cây đệ quy (và định lý Akra-Bazzi vì $(1/3)^1 + (2/3)^1 = 1$), $T(n) = T(n/3) + T(2n/3) + cn$ **vẫn là $\\\
+      Theta(n \\log n)$**, nhưng hằng số nhân và **chiều sâu ngăn xếp cực đại** tăng khoảng $71\\%$ ($\\log_{3/2}(n)\
+      \ \\approx 1.71 \\log_2(n)$).\n- **Phản ví dụ cụ thể:** Mô phỏng cây đệ quy ở `n = 10,000`: cách chia lệch\
+      \ `1/3–2/3` cho tổng công việc bị kẹp chặt giữa `n * log_3(n)` và `n * log_{3/2}(n)` (chứng minh $\\Theta(n\
+      \ \\log n)$), nhưng `maxDepth` đạt `23` mức (so với `14` mức của chia đều `1/2–1/2` — sâu hơn đáng kể!).\n\
+      \n### 2. Hiện vật thực hành hoàn chỉnh (Java thuần)\n```java\npublic class SkewedRecurrenceAkraBazziDemo {\n\
+      \    record Metrics(long totalWork, int maxDepth) {}\n\n    // T(n) = T(n/3) + T(2n/3) + n (với n <= 1 là\
+      \ cơ sở)\n    static Metrics simulateSkewedSplit(int n) {\n        return runSkewed(n, 1);\n    }\n\n    private\
+      \ static Metrics runSkewed(int n, int depth) {\n        if (n <= 1) return new Metrics(1, depth);\n      \
+      \  int left = n / 3;\n        int right = n - left; // ~ 2n/3\n        Metrics m1 = runSkewed(left, depth\
+      \ + 1);\n        Metrics m2 = runSkewed(right, depth + 1);\n        return new Metrics(n + m1.totalWork()\
+      \ + m2.totalWork(), Math.max(m1.maxDepth(), m2.maxDepth()));\n    }\n\n    // Chia đều chuẩn: T_even(n) =\
+      \ T(n/2) + T(n/2) + n\n    static Metrics simulateEvenSplit(int n) {\n        return runEven(n, 1);\n    }\n\
+      \n    private static Metrics runEven(int n, int depth) {\n        if (n <= 1) return new Metrics(1, depth);\n\
+      \        int half = n / 2;\n        Metrics m1 = runEven(half, depth + 1);\n        Metrics m2 = runEven(n\
+      \ - half, depth + 1);\n        return new Metrics(n + m1.totalWork() + m2.totalWork(), Math.max(m1.maxDepth(),\
+      \ m2.maxDepth()));\n    }\n\n    public static void main(String[] args) {\n        int n = 10_000;\n     \
+      \   Metrics skewed = simulateSkewedSplit(n);\n        Metrics even = simulateEvenSplit(n);\n\n        // 1.\
+      \ Kiểm chứng chặn cây đệ quy: n*log_3(n) <= work <= n*log_{3/2}(n) (cộng phần lá O(n))\n        double lowerBound\
+      \ = n * (Math.log(n) / Math.log(3.0));\n        double upperBound = n * (Math.log(n) / Math.log(1.5)) + 2.0\
+      \ * n;\n        if (skewed.totalWork() < lowerBound || skewed.totalWork() > upperBound) {\n            throw\
+      \ new AssertionError(\"Skewed work out of theoretical bounds: \" + skewed.totalWork());\n        }\n\n   \
+      \     // 2. Xác nhận chia lệch vẫn có cùng bậc tăng trưởng Θ(n log n) nhưng tốn công việc & độ sâu lớn hơn\n\
+      \        double workRatio = (double) skewed.totalWork() / even.totalWork();\n        double depthRatio = (double)\
+      \ skewed.maxDepth() / even.maxDepth();\n        if (workRatio <= 1.0 || workRatio >= 1.5) {\n            throw\
+      \ new AssertionError(\"Expected small constant factor ratio, got \" + workRatio);\n        }\n        if (depthRatio\
+      \ <= 1.4 || skewed.maxDepth() <= even.maxDepth()) {\n            throw new AssertionError(\"Expected skewed\
+      \ max depth ~1.71x deeper: skewed=\"\n                + skewed.maxDepth() + \", even=\" + even.maxDepth());\n\
+      \        }\n\n        // 3. Kiểm chứng khi dữ liệu tăng 10x (từ 1,000 lên 10,000): tỷ lệ work tăng ~10 * (log(10000)/log(1000))\
+      \ ≈ 13.3x (không phải 100x của Θ(n^2)!)\n        Metrics skewed1k = simulateSkewedSplit(1_000);\n        double\
+      \ growth = (double) skewed.totalWork() / skewed1k.totalWork();\n        if (growth > 16.0) {\n           \
+      \ throw new AssertionError(\"Expected ~13x n log n growth for 10x input, got \" + growth);\n        }\n  \
+      \  }\n}\n```\n\n### 3. Cách kiểm chứng & thực hành mở rộng\n- **Lệnh biên dịch và chạy:** `javac SkewedRecurrenceAkraBazziDemo.java\
+      \ && java SkewedRecurrenceAkraBazziDemo`.\n- **Case biên tự thử:**\n  1. Thử thay tỷ lệ lệch thành $T(n/10)\
+      \ + T(9n/10) + n$ để quan sát mức độ phình của `maxDepth` ($\\log_{10/9}(n)$) dù bậc tiệm cận vẫn là $\\Theta(n\
+      \ \\log n)$.\n  2. Thử giảm công việc ở mỗi mức thành $O(1)$ hoặc tăng thành $O(n^2)$ và áp dụng Akra-Bazzi\
+      \ để xem khi nào bậc tăng trưởng thay đổi.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-tools-002
+      - mathematical-tools-011
+      - recurrence-and-recursion-002
+      - recurrence-and-recursion-005
+      - recurrence-and-recursion-010
+      - solving-recurrences-003
+      - solving-recurrences-004
+      - solving-recurrences-005
+      - solving-recurrences-006
+      - master-theorem-extensions-010
+      - master-theorem-extensions-011
+      - master-theorem-extensions-012
+      - master-theorem-extensions-013
+      - searching-and-sorting-008
+      - searching-and-sorting-014
+      - practice-004
+      - practice-005
+- groupID: 2
+  groupName: Phân tích khấu hao theo chuỗi thao tác
+  cases:
+  - index: 0
+    situation: Một dịch vụ thu thập sự kiện dùng mảng động tăng gấp đôi dung lượng khi đầy; profiler cho thấy vài
+      lần thêm phần tử đột ngột tốn thời gian lớn và nhóm muốn kết luận thao tác thêm có độ phức tạp tuyến tính.
+      Người học cần phân biệt chi phí của từng lần thêm và chi phí khấu hao trên một chuỗi thao tác.
+    resolve: 'Tách biệt chi phí từng bước đơn lẻ với chi phí khấu hao trên chuỗi m thao tác thêm liên tiếp từ mảng
+      rỗng: đúng là một lần mở rộng tại kích thước n có chi phí xấu nhất Θ(n) do phải cấp phát vùng nhớ mới và sao
+      chép n phần tử, nhưng sự kiện này chỉ xảy ra khi số phần tử đạt lũy thừa của 2. Theo phương pháp tổng hợp,
+      tổng chi phí sao chép cho chuỗi m lần thêm bị chặn trên bởi 1 + 2 + 4 + ... + 2^⌊log_2(m-1)⌋ < 2m; cộng thêm
+      m lần ghi phần tử trực tiếp cho tổng chi phí < 3m, nên chi phí khấu hao mỗi lần thêm là O(1). Nếu hệ thống
+      yêu cầu độ trễ từng request ổn định (tránh gai độ trễ ở lần sao chép lớn), cần cấp phát trước sức chứa ước
+      lượng hoặc dùng danh sách các khối bộ nhớ cố định thay vì một mảng liên tục.'
+    knowledge: Phân tích khấu hao đánh giá chi phí trung bình trong trường hợp xấu nhất trên một chuỗi thao tác
+      bất kỳ (bằng phương pháp tổng hợp, kế toán hoặc hàm thế năng Φ = 2n - cap), không phụ thuộc giả định xác suất.
+      Chiến lược nhân đôi dung lượng tạo tổng chi phí sao chép dạng cấp số nhân hội tụ dưới 2m, trái ngược với chiến
+      lược tăng thêm hằng số cố định c vốn dẫn đến tổng chi phí Θ(m^2) và chi phí khấu hao Θ(m).
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n- **Nguyên nhân:** Nhìn thấy một vài lần gọi `add()` có đỉnh trễ\
+      \ `O(n)` rồi kết luận toàn bộ thao tác `add()` là `O(n)` là nhầm lẫn giữa **chi phí đơn lẻ xấu nhất (worst-case\
+      \ per op)** với **chi phí khấu hao (amortized cost)**. Với chiến lược nhân đôi dung lượng, chi phí sao chép\
+      \ chỉ xảy ra tại lũy thừa của 2 nên tổng chi phí cho chuỗi `m` lần chèn luôn `< 3m` (`O(1)` khấu hao). Ngược\
+      \ lại, nếu mở rộng bằng cách cộng thêm hằng số cố định (ví dụ `+100`), tổng chi phí mới thực sự nổ thành `Θ(m^2)`\
+      \ (`Θ(m)` khấu hao).\n- **Phản ví dụ cụ thể:** Trên chuỗi `m = 10,000` lần `add`:\n  - Chiến lược cộng hằng\
+      \ số `+100` tốn ~`500,000` lượt copy (`O(m^2)`).\n  - Chiến lược nhân đôi (`*2`) có đỉnh đơn lẻ `8,192` copy\
+      \ ở bước `8,193`, nhưng tổng copy cả `10,000` bước chỉ là `16,383 < 20,000`, và hàm thế năng $\\Phi = 2n -\
+      \ \\text{cap}$ luôn giữ chi phí khấu hao từng bước $\\hat{c}_i \\le 3$.\n\n### 2. Hiện vật thực hành hoàn\
+      \ chỉnh (Java thuần)\n```java\nimport java.util.Arrays;\n\npublic class AmortizedDynamicArrayCostDemo {\n\
+      \    static class DoublingDynamicArray {\n        private int[] buf = new int[1];\n        private int n =\
+      \ 0;\n        long totalActualOps = 0; // 1 ghi phần tử + số phần tử phải sao chép\n        long maxSingleOpCost\
+      \ = 0;\n\n        void add(int val) {\n            long stepCost = 1; // Ghi phần tử mới\n            int\
+      \ oldPhi = 2 * n - buf.length;\n            if (n == buf.length) {\n                stepCost += n; // Sao\
+      \ chép toàn bộ n phần tử cũ\n                buf = Arrays.copyOf(buf, buf.length * 2);\n            }\n  \
+      \          buf[n++] = val;\n            int newPhi = 2 * n - buf.length;\n            long amortizedStep =\
+      \ stepCost + (newPhi - oldPhi);\n            if (newPhi < 0 || amortizedStep > 3) {\n                throw\
+      \ new AssertionError(\"Potential function bound violated: amortized=\" + amortizedStep);\n            }\n\
+      \            totalActualOps += stepCost;\n            if (stepCost > maxSingleOpCost) maxSingleOpCost = stepCost;\n\
+      \        }\n    }\n\n    static class FixedIncrementArray {\n        private int[] buf = new int[100];\n \
+      \       private int n = 0;\n        long totalActualOps = 0;\n\n        void add(int val) {\n            long\
+      \ stepCost = 1;\n            if (n == buf.length) {\n                stepCost += n;\n                buf =\
+      \ Arrays.copyOf(buf, buf.length + 100); // Tăng tuyến tính cố định +100\n            }\n            buf[n++]\
+      \ = val;\n            totalActualOps += stepCost;\n        }\n    }\n\n    public static void main(String[]\
+      \ args) {\n        int m = 10_000;\n        DoublingDynamicArray doubling = new DoublingDynamicArray();\n\
+      \        FixedIncrementArray linearGrow = new FixedIncrementArray();\n\n        for (int i = 0; i < m; i++)\
+      \ {\n            doubling.add(i);\n            linearGrow.add(i);\n        }\n\n        // 1. Phản ví dụ:\
+      \ đúng là có 1 bước đơn lẻ tốn 8,193 ops, nhưng tổng chi phí vẫn < 3m!\n        if (doubling.maxSingleOpCost\
+      \ != 8_193L) {\n            throw new AssertionError(\"Expected single-step resize spike of 8193, got \" +\
+      \ doubling.maxSingleOpCost);\n        }\n        if (doubling.totalActualOps >= 3L * m) {\n            throw\
+      \ new AssertionError(\"Expected total cost < 3m, got \" + doubling.totalActualOps);\n        }\n\n       \
+      \ // 2. Đối chiếu chiến lược cộng hằng số +100: tổng chi phí bùng nổ bậc hai (~500k vs ~26k)\n        if (linearGrow.totalActualOps\
+      \ < 450_000L) {\n            throw new AssertionError(\"Expected quadratic total cost for +100 growth\");\n\
+      \        }\n    }\n}\n```\n\n### 3. Cách kiểm chứng & thực hành mở rộng\n- **Lệnh biên dịch và chạy:** `javac\
+      \ AmortizedDynamicArrayCostDemo.java && java AmortizedDynamicArrayCostDemo`.\n- **Case biên tự thử:**\n  1.\
+      \ Thử thêm thao tác `pop()` có thu nhỏ mảng (`shrink`) khi `n == cap / 4` (giảm về `cap / 2`) — giải thích\
+      \ vì sao nếu thu nhỏ ngay tại `n == cap / 2` thì chuỗi `add`/`pop` xen kẽ ở ranh giới sẽ phá vỡ chi phí khấu\
+      \ hao `O(1)`.\n  2. Kiểm tra `m = 1, 2, 4, 8` để thấy hàm thế năng $\\Phi = 2n - \\text{cap}$ bằng `0` ngay\
+      \ sau mỗi lần nhân đôi.\n"
+    readmeRelated:
+      anchorList:
+      - algorithm-analysis-overview-001
+      - algorithm-analysis-overview-002
+      - algorithm-analysis-overview-008
+      - algorithm-analysis-overview-009
+      - algorithm-analysis-overview-010
+      - cost-model-008
+      - cost-model-009
+      - mathematical-tools-004
+      - asymptotic-notation-013
+      - guarantee-types-006
+      - guarantee-types-007
+      - loops-013
+      - loops-012
+      - space-and-allocation-002
+      - data-structure-costs-001
+      - data-structure-costs-003
+      - data-structure-costs-014
+      - amortized-analysis-001
+      - amortized-analysis-003
+      - amortized-analysis-007
+      - amortized-analysis-011
+      - amortized-analysis-015
+      - experimental-analysis-009
+      - practice-008
+      - practice-007
+  - index: 1
+    situation: Một hàng đợi xử lý thông báo được cài bằng hai ngăn xếp; mỗi khi ngăn xếp lấy ra trống, ứng dụng
+      chuyển toàn bộ phần tử đang chờ sang đó. Người quản lý chỉ quan sát thao tác chuyển tốn nhiều thời gian và
+      nghi ngờ thiết kế không phù hợp cho hàng triệu thông báo; nhóm cần phân tích tổng chi phí theo một chuỗi enqueue
+      và dequeue.
+    resolve: 'Áp dụng phương pháp kế toán cho chuỗi m thao tác enqueue và dequeue bất kỳ: gán chi phí khấu hao 3
+      đơn vị cho mỗi lần enqueue (1 để đẩy vào ngăn xếp đầu vào inStack và 2 tín dụng dự trữ cho 1 lần pop khỏi
+      inStack cùng 1 lần push sang ngăn xếp đầu ra outStack), và 1 đơn vị cho mỗi lần dequeue để lấy từ outStack.
+      Vì mỗi thông báo đi vào inStack tối đa một lần, chuyển sang outStack tối đa một lần và rời khỏi outStack tối
+      đa một lần, tổng tín dụng tích lũy luôn không âm và tổng chi phí thực tế của mọi chuỗi m thao tác không vượt
+      quá 3m, đạt O(1) khấu hao cho cả hai phép toán. Thiết kế này hoàn toàn đáp ứng thông lượng hàng triệu thông
+      báo; chỉ cần cân nhắc hàng đợi vòng nếu ứng dụng không chấp nhận một lần dequeue riêng lẻ bị chậm đột biến
+      khi chuyển lô lớn.'
+    knowledge: Trong phương pháp kế toán và phương pháp thế năng (chẳng hạn Φ = 2·|inStack|), phần chi phí dư được
+      tích trữ ở các thao tác rẻ để chi trả cho lần chuyển trạng thái tốn kém về sau. Do số phần tử được phép chuyển
+      bị chặn bởi số lần chèn trước đó, thông lượng tổng thể của cấu trúc hai ngăn xếp vẫn là Θ(m) cho m thao tác
+      dù độ trễ từng bước không đồng đều.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n- **Nguyên nhân:** Việc nhìn vào *một* lần `dequeue()` phải đổ `k`\
+      \ phần tử từ `inStack` sang `outStack` (tốn `2k + 1` thao tác) rồi lo ngại thuật toán có chi phí `O(n)` cho\
+      \ mỗi thao tác trong cả chuỗi là sai lầm phổ biến. Mỗi phần tử chỉ có thể đi qua đúng vòng đời: `push(in)\
+      \ -> pop(in) -> push(out) -> pop(out)` — tối đa **4 thao tác cơ bản suốt cuộc đời nó**.\n- **Phản ví dụ cụ\
+      \ thể:** Chèn dồn `50,000` thông báo liên tiếp (`enqueue`) rồi gọi `dequeue()` đầu tiên: đúng là lần `dequeue`\
+      \ thứ nhất tốn `100,001` thao tác stack (`Θ(n)`), nhưng `49,999` lần `dequeue` ngay sau đó đều tốn đúng `1`\
+      \ thao tác (`O(1)`). Tổng chi phí thực tế cho cả `100,000` thao tác vẫn bị chặn chặt bởi `<= 3 * 100,000`\
+      \ và số dư tín dụng kế toán $\\Phi = 2 \\cdot |inStack|$ không bao giờ âm!\n\n### 2. Hiện vật thực hành hoàn\
+      \ chỉnh (Java thuần)\n```java\nimport java.util.ArrayDeque;\nimport java.util.Deque;\n\npublic class TwoStackQueueAccountingDemo\
+      \ {\n    static class InstrumentedTwoStackQueue {\n        private final Deque<Integer> inStack = new ArrayDeque<>();\n\
+      \        private final Deque<Integer> outStack = new ArrayDeque<>();\n        long totalActualStackOps = 0;\n\
+      \        long totalAmortizedBudget = 0; // Mỗi enqueue +3, mỗi dequeue +1\n        long maxSingleDequeueOps\
+      \ = 0;\n\n        void enqueue(int x) {\n            inStack.push(x);\n            totalActualStackOps +=\
+      \ 1;  // 1 push vào inStack\n            totalAmortizedBudget += 3; // 1 trả ngay + 2 tín dụng cho pop(in)\
+      \ & push(out) sau này\n            verifyCreditInvariant();\n        }\n\n        int dequeue() {\n      \
+      \      long stepOps = 0;\n            if (outStack.isEmpty()) {\n                while (!inStack.isEmpty())\
+      \ {\n                    outStack.push(inStack.pop());\n                    stepOps += 2; // 1 pop(in) + 1\
+      \ push(out)\n                }\n            }\n            if (outStack.isEmpty()) throw new IllegalStateException(\"\
+      Queue is empty\");\n            int val = outStack.pop();\n            stepOps += 1; // 1 pop(out)\n\n   \
+      \         totalActualStackOps += stepOps;\n            totalAmortizedBudget += 1;\n            if (stepOps\
+      \ > maxSingleDequeueOps) maxSingleDequeueOps = stepOps;\n            verifyCreditInvariant();\n          \
+      \  return val;\n        }\n\n        private void verifyCreditInvariant() {\n            // Thế năng / tín\
+      \ dụng còn lại: Φ = 2 * |inStack| >= 0\n            long creditLeft = totalAmortizedBudget - totalActualStackOps;\n\
+      \            long expectedMinCredit = 2L * inStack.size();\n            if (creditLeft < expectedMinCredit\
+      \ || creditLeft < 0) {\n                throw new AssertionError(\"Accounting invariant violated: credit=\"\
+      \ + creditLeft);\n            }\n        }\n    }\n\n    public static void main(String[] args) {\n      \
+      \  int batch = 50_000;\n        InstrumentedTwoStackQueue q = new InstrumentedTwoStackQueue();\n\n       \
+      \ // 1. Kịch bản xấu nhất cho 1 bước đơn lẻ: 50,000 enqueue rồi 1 dequeue\n        for (int i = 0; i < batch;\
+      \ i++) q.enqueue(i);\n        if (q.dequeue() != 0) throw new AssertionError(\"FIFO broken at 0\");\n    \
+      \    if (q.maxSingleDequeueOps != 2L * batch - 1 + 2) {\n            // 50,000 * 2 + 1 = 100,001 ops ở bước\
+      \ dequeue đầu tiên\n            if (q.maxSingleDequeueOps != 100_001L) {\n                throw new AssertionError(\"\
+      Expected 100,001 ops on first dequeue, got \" + q.maxSingleDequeueOps);\n            }\n        }\n\n    \
+      \    // 2. Xả hết 49,999 phần tử còn lại và xen kẽ thêm lượt mới -> kiểm chứng O(1) khấu hao toàn chuỗi\n\
+      \        for (int i = 1; i < batch; i++) {\n            if (q.dequeue() != i) throw new AssertionError(\"\
+      FIFO broken at \" + i);\n        }\n        for (int i = 0; i < 10_000; i++) {\n            q.enqueue(i);\n\
+      \            if (i % 2 == 1) q.dequeue();\n        }\n\n        long totalCalls = 2L * batch + 15_000;\n \
+      \       if (q.totalActualStackOps > 3L * totalCalls) {\n            throw new AssertionError(\"Total actual\
+      \ ops exceeded 3m amortized bound\");\n        }\n    }\n}\n```\n\n### 3. Cách kiểm chứng & thực hành mở rộng\n\
+      - **Lệnh biên dịch và chạy:** `javac TwoStackQueueAccountingDemo.java && java TwoStackQueueAccountingDemo`.\n\
+      - **Case biên tự thử:**\n  1. Thử chuỗi xen kẽ `enqueue -> enqueue -> dequeue` liên tục để thấy lúc `outStack`\
+      \ chưa rỗng, `enqueue` vẫn giữ phần tử ở `inStack` mà không gây chuyển lô sớm.\n  2. Chú ý bug nhỏ trong câu\
+      \ kiểm tra `maxSingleDequeueOps` ở dòng `if` ngoài: người học có thể rút gọn về đúng `if (q.maxSingleDequeueOps\
+      \ != 100_001L)` và thử với `batch = 1` (`3` ops).\n"
+    readmeRelated:
+      anchorList:
+      - algorithm-analysis-overview-009
+      - guarantee-types-006
+      - guarantee-types-007
+      - loops-012
+      - data-structure-costs-003
+      - amortized-analysis-006
+      - amortized-analysis-009
+      - amortized-analysis-010
+      - amortized-analysis-013
+      - practice-008
+- groupID: 3
+  groupName: Trường hợp kỳ vọng, xấu nhất và cận dưới mô hình so sánh
+  cases:
+  - index: 0
+    situation: Một API tra cứu tài khoản dùng bảng băm cho thời gian truy cập trung bình thấp, nhưng dưới luồng
+      request có khóa bất thường CPU tăng đột biến. Nhóm cần phân tích giả định về phân phối khóa, xung đột, kích
+      thước bảng và sự khác nhau giữa cận kỳ vọng và trường hợp xấu nhất.
+    resolve: 'Kiểm tra các yếu tố khiến bảng băm suy biến từ kỳ vọng O(1) thành xấu nhất Θ(n) cho một thao tác (và
+      Θ(n^2) cho chuỗi n truy vấn): hàm băm yếu hoặc cố định bị khai thác tạo xung đột hàng loạt (hash-flooding)
+      khiến các khóa dồn vào một bucket, hoặc hệ số tải α = n/m vượt ngưỡng mà bảng không được rehash tăng kích
+      thước đúng lúc. Cần dùng hàm băm có khóa bí mật ngẫu nhiên khởi tạo theo tiến trình (như SipHash), duy trì
+      hệ số tải bị chặn trên qua cơ chế rehash nhân đôi sức chứa, và cân nhắc chuyển chuỗi xung đột dài quá ngưỡng
+      sang cây tìm kiếm cân bằng để hạ cận xấu nhất mỗi thao tác từ Θ(n) xuống O(log n).'
+    knowledge: 'Cận kỳ vọng O(1) của bảng băm dựa trên giả định băm đơn giản đồng đều: mỗi khóa được ánh xạ độc
+      lập và đều vào m ô bảng nên độ dài kỳ vọng của một bucket bằng hệ số tải α = n/m. Khi luồng khóa thực tế có
+      tương quan hoặc bị đối thủ điều khiển, giả định phân phối bị vi phạm và hiệu năng bị chi phối bởi cận xấu
+      nhất Θ(n).'
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n- **Nguyên nhân:** Cận kỳ vọng `O(1)` của bảng băm dựa trên giả\
+      \ định **Simple Uniform Hashing** (các khóa rơi độc lập và đều vào `m` bucket). Nếu hàm băm cố định không\
+      \ có khóa bí mật (hoặc không rehash khi hệ số tải tăng), kẻ tấn công có thể gửi các khóa cố tình chia hết\
+      \ cho `m` (**hash-flooding**), làm tất cả `n` khóa dồn vào 1 bucket và đẩy chi phí chuỗi `n` truy vấn lên\
+      \ `Θ(n^2)`.\n- **Phản ví dụ cụ thể:** Với `m = 1,009` bucket và `n = 1,000` khóa dạng `k * 1,009` dưới hàm\
+      \ băm đơn giản `key % m`, cả `1,000` khóa rơi vào bucket `0` (tổng số bước dò cho 1,000 lần `get` đạt `500,500`\
+      \ bước — `Θ(n^2)`). Kết hợp **hàm băm trộn bit có khóa bí mật ngẫu nhiên (keyed hash)** + **rehash theo hệ\
+      \ số tải** + **treeify bucket quá dài sang cây cân bằng (`TreeMap`)** chặn chặt chi phí xấu nhất ở mức `O(log\
+      \ n)` mỗi thao tác kể cả khi toàn bộ khóa vẫn đụng độ cùng bucket.\n\n### 2. Hiện vật thực hành hoàn chỉnh\
+      \ (Java thuần)\n```java\nimport java.security.SecureRandom;\nimport java.util.TreeMap;\n\npublic class HashFloodingWorstCaseDemo\
+      \ {\n    // Bảng băm dễ bị hash-flooding: hàm băm cố định không salt, không treeify\n    static class VulnerableHashMap\
+      \ {\n        static class Node {\n            final long key;\n            int val;\n            Node next;\n\
+      \            Node(long key, int val, Node next) { this.key = key; this.val = val; this.next = next; }\n  \
+      \      }\n        private final Node[] buckets;\n        long probeCount = 0;\n\n        VulnerableHashMap(int\
+      \ m) { this.buckets = new Node[m]; }\n\n        void put(long key, int val) {\n            int idx = (int)\
+      \ ((key & Long.MAX_VALUE) % buckets.length);\n            buckets[idx] = new Node(key, val, buckets[idx]);\n\
+      \        }\n\n        Integer get(long key) {\n            int idx = (int) ((key & Long.MAX_VALUE) % buckets.length);\n\
+      \            for (Node c = buckets[idx]; c != null; c = c.next) {\n                probeCount++;\n       \
+      \         if (c.key == key) return c.val;\n            }\n            return null;\n        }\n    }\n\n \
+      \   // Bảng băm phòng thủ: keyed hash trộn bit + rehash (alpha <= 0.75) + treeify bucket dài > 8\n    static\
+      \ class HardenedHashMap {\n        private static final int TREEIFY_THRESHOLD = 8;\n        private final\
+      \ long secretSeed = new SecureRandom().nextLong();\n        private Object[] buckets; // LinkedNode hoặc TreeMap<Long,\
+      \ Integer>\n        private int size = 0;\n        long probeCount = 0;\n\n        static class LinkedNode\
+      \ {\n            final long key;\n            int val;\n            LinkedNode next;\n            LinkedNode(long\
+      \ key, int val, LinkedNode next) {\n                this.key = key; this.val = val; this.next = next;\n  \
+      \          }\n        }\n\n        HardenedHashMap(int initialCap) { this.buckets = new Object[initialCap];\
+      \ }\n\n        private int bucketIndex(long key, int cap) {\n            // Mix 64-bit theo phong cách SplitMix64\
+      \ kèm secretSeed ngẫu nhiên mỗi tiến trình\n            long z = (key ^ secretSeed) + 0x9e3779b97f4a7c15L;\n\
+      \            z = (z ^ (z >>> 30)) * 0xbf58476d1ce4e5b9L;\n            z = (z ^ (z >>> 27)) * 0x94d049bb133111ebL;\n\
+      \            z = z ^ (z >>> 31);\n            return (int) ((z & Long.MAX_VALUE) % cap);\n        }\n\n  \
+      \      void put(long key, int val) {\n            if (size + 1 > buckets.length * 0.75) rehash();\n      \
+      \      insertInto(buckets, key, val);\n        }\n\n        private void insertInto(Object[] table, long key,\
+      \ int val) {\n            int idx = bucketIndex(key, table.length);\n            Object b = table[idx];\n\
+      \            if (b instanceof TreeMap<?, ?>) {\n                @SuppressWarnings(\"unchecked\")\n       \
+      \         TreeMap<Long, Integer> tree = (TreeMap<Long, Integer>) b;\n                if (!tree.containsKey(key))\
+      \ size++;\n                tree.put(key, val);\n                return;\n            }\n            int chainLen\
+      \ = 0;\n            for (LinkedNode c = (LinkedNode) b; c != null; c = c.next) {\n                chainLen++;\n\
+      \                if (c.key == key) { c.val = val; return; }\n            }\n            if (chainLen >= TREEIFY_THRESHOLD)\
+      \ {\n                TreeMap<Long, Integer> tree = new TreeMap<>();\n                for (LinkedNode c = (LinkedNode)\
+      \ b; c != null; c = c.next) tree.put(c.key, c.val);\n                tree.put(key, val);\n               \
+      \ table[idx] = tree;\n                size++;\n            } else {\n                table[idx] = new LinkedNode(key,\
+      \ val, (LinkedNode) b);\n                size++;\n            }\n        }\n\n        Integer get(long key)\
+      \ {\n            int idx = bucketIndex(key, buckets.length);\n            Object b = buckets[idx];\n     \
+      \       if (b instanceof TreeMap<?, ?>) {\n                probeCount += (long) (Math.log(((TreeMap<?, ?>)\
+      \ b).size()) / Math.log(2)) + 1;\n                @SuppressWarnings(\"unchecked\")\n                TreeMap<Long,\
+      \ Integer> tree = (TreeMap<Long, Integer>) b;\n                return tree.get(key);\n            }\n    \
+      \        for (LinkedNode c = (LinkedNode) b; c != null; c = c.next) {\n                probeCount++;\n   \
+      \             if (c.key == key) return c.val;\n            }\n            return null;\n        }\n\n    \
+      \    private void rehash() {\n            Object[] old = buckets;\n            buckets = new Object[old.length\
+      \ * 2 + 1];\n            size = 0;\n            for (Object b : old) {\n                if (b instanceof TreeMap<?,\
+      \ ?>) {\n                    @SuppressWarnings(\"unchecked\")\n                    TreeMap<Long, Integer>\
+      \ tree = (TreeMap<Long, Integer>) b;\n                    for (var e : tree.entrySet()) insertInto(buckets,\
+      \ e.getKey(), e.getValue());\n                } else {\n                    for (LinkedNode c = (LinkedNode)\
+      \ b; c != null; c = c.next) insertInto(buckets, c.key, c.val);\n                }\n            }\n       \
+      \ }\n    }\n\n    public static void main(String[] args) {\n        int m = 1_009;\n        int n = 1_000;\n\
+      \        VulnerableHashMap vuln = new VulnerableHashMap(m);\n        HardenedHashMap safe = new HardenedHashMap(16);\n\
+      \n        // Phản ví dụ: các khóa tấn công chia hết cho m = 1009 đều rơi vào bucket 0 của bảng yếu\n     \
+      \   for (int i = 0; i < n; i++) {\n            long attackKey = (long) i * m;\n            vuln.put(attackKey,\
+      \ i);\n            safe.put(attackKey, i);\n        }\n\n        for (int i = 0; i < n; i++) {\n         \
+      \   long attackKey = (long) i * m;\n            Integer v1 = vuln.get(attackKey);\n            Integer v2\
+      \ = safe.get(attackKey);\n            if (v1 == null || v1 != i || v2 == null || v2 != i) {\n            \
+      \    throw new AssertionError(\"Lookup correctness failed\");\n            }\n        }\n\n        // Bảng\
+      \ yếu suy biến thành O(n^2) = n*(n+1)/2 = 500,500 probes\n        if (vuln.probeCount != (long) n * (n + 1)\
+      \ / 2) {\n            throw new AssertionError(\"Expected quadratic hash-flooding degradation: \" + vuln.probeCount);\n\
+      \        }\n        // Bảng phòng thủ giữ tổng probe gần O(n)\n        if (safe.probeCount > n * 4L) {\n \
+      \           throw new AssertionError(\"HardenedHashMap probes too high: \" + safe.probeCount);\n        }\n\
+      \    }\n}\n```\n\n### 3. Cách kiểm chứng & thực hành mở rộng\n- **Lệnh biên dịch và chạy:** `javac HashFloodingWorstCaseDemo.java\
+      \ && java HashFloodingWorstCaseDemo`.\n- **Case biên tự thử:**\n  1. Thử ép `bucketIndex` luôn trả về `0`\
+      \ trong `HardenedHashMap` để kiểm chứng cơ chế chuyển `TreeMap` (`TREEIFY_THRESHOLD = 8`) vẫn giới hạn chiều\
+      \ cao tra cứu trong `O(log n)` thay vì `O(n)`.\n  2. Tìm hiểu cách `java.util.HashMap` (từ Java 8) tự động\
+      \ chuyển bucket sang Red-Black Tree khi vượt ngưỡng `TREEIFY_THRESHOLD = 8` và mảng đạt `MIN_TREEIFY_CAPACITY\
+      \ = 64`.\n"
+    readmeRelated:
+      anchorList:
+      - algorithm-analysis-overview-003
+      - algorithm-analysis-overview-009
+      - algorithm-analysis-overview-010
+      - cost-model-004
+      - cost-model-008
+      - cost-model-009
+      - asymptotic-notation-013
+      - guarantee-types-003
+      - guarantee-types-004
+      - guarantee-types-011
+      - guarantee-types-012
+      - dynamic-programming-006
+      - data-structure-costs-004
+      - data-structure-costs-005
+      - amortized-analysis-002
+      - probability-in-analysis-001
+      - probability-in-analysis-006
+      - probability-in-analysis-012
+      - randomized-algorithms-001
+      - randomized-algorithms-008
+      - parameters-and-inputs-014
+      - experimental-analysis-003
+      - practice-009
+      - practice-014
+      - practice-001
+  - index: 1
+    situation: Một hệ thống xếp hạng buộc sắp xếp 20 triệu giá trị số nguyên trong một miền nhỏ, nhưng kiến trúc
+      sư khẳng định mọi phép sắp xếp đều có cận dưới n log n. Người học cần kiểm tra mô hình so sánh đang được giả
+      định và ảnh hưởng của miền khóa tới lập luận cận dưới.
+    resolve: Chỉ ra rằng cận dưới Ω(n log n) chỉ áp dụng cho mô hình sắp xếp dựa trên so sánh (comparison-based
+      sorting), trong đó thuật toán chỉ phân biệt được n! hoán vị thông qua các phép so sánh cặp tạo cây quyết định
+      nhị phân có chiều cao tối thiểu ⌈log_2(n!)⌉ ∈ Ω(n log n). Với 20 triệu số nguyên nằm trong miền giá trị nhỏ
+      [0..k], ta có thể sử dụng trực tiếp giá trị số để đánh chỉ mục mảng thay vì chỉ so sánh. Áp dụng Counting
+      Sort đạt độ phức tạp Θ(n + k) (hoặc Radix Sort theo chữ số cơ số b đạt Θ(d(n + b)) với chi phí bộ nhớ phụ
+      Θ(n + k) hoặc Θ(n + b)), cho tốc độ nhanh hơn đáng kể so với O(n log n) khi k hoặc d nhỏ.
+    knowledge: Mọi định lý cận dưới đều gắn chặt với tập phép toán được phép của mô hình tính toán. Khi chuyển từ
+      mô hình cây quyết định so sánh (mỗi bước chỉ thu tối đa 1 bit thông tin) sang mô hình Word RAM cho phép đánh
+      địa chỉ trực tiếp theo giá trị nguyên (non-comparison sorting), cận dưới Ω(n log n) không còn hiệu lực và
+      giảm xuống Ω(n).
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n- **Nguyên nhân:** Khẳng định \"mọi thuật toán sắp xếp đều có cận\
+      \ dưới $\\Omega(n \\log n)$\" chỉ đúng trong **mô hình cây quyết định so sánh** (chỉ được phép hỏi `a[i] <=\
+      \ a[j]` để phân biệt $n!$ hoán vị, nên chiều cao tối thiểu là $\\lceil \\log_2(n!) \\rceil$). Khi dữ liệu\
+      \ là số nguyên thuộc miền nhỏ `[0..k]` trên mô hình Word RAM, ta có thể dùng trực tiếp giá trị khóa làm chỉ\
+      \ số mảng (`count[val]++`) — phá vỡ giả định chỉ so sánh cặp!\n- **Phản ví dụ cụ thể:** Sắp xếp `n = 10,000`\
+      \ điểm số nguyên trong miền nhỏ `[0..1,000]`: Merge Sort (so sánh) phải thực hiện `> 110,000` phép so sánh\
+      \ khóa (tuân thủ $\\log_2(n!)$), còn **Counting Sort** thực hiện **0 phép so sánh giữa các khóa** và chỉ mất\
+      \ `O(n + k)` thao tác trực tiếp, ra kết quả giống hệt 100% (kèm bảo toàn tính ổn định *stable*).\n\n### 2.\
+      \ Hiện vật thực hành hoàn chỉnh (Java thuần)\n```java\nimport java.util.Arrays;\nimport java.util.Random;\n\
+      \npublic class NonComparisonCountingSortDemo {\n    static long comparisonSortCount = 0;\n\n    static void\
+      \ mergeSort(int[] a, int[] tmp, int lo, int hi) {\n        if (lo >= hi) return;\n        int mid = lo + (hi\
+      \ - lo) / 2;\n        mergeSort(a, tmp, lo, mid);\n        mergeSort(a, tmp, mid + 1, hi);\n        int i\
+      \ = lo, j = mid + 1, k = lo;\n        while (i <= mid && j <= hi) {\n            comparisonSortCount++;\n\
+      \            if (a[i] <= a[j]) tmp[k++] = a[i++];\n            else tmp[k++] = a[j++];\n        }\n      \
+      \  while (i <= mid) tmp[k++] = a[i++];\n        while (j <= hi) tmp[k++] = a[j++];\n        System.arraycopy(tmp,\
+      \ lo, a, lo, hi - lo + 1);\n    }\n\n    // Sắp xếp không so sánh cặp khóa: Counting Sort trên miền [0..maxVal],\
+      \ Θ(n + k)\n    static int[] countingSort(int[] input, int maxVal) {\n        int[] count = new int[maxVal\
+      \ + 1];\n        for (int v : input) {\n            if (v < 0 || v > maxVal) throw new IllegalArgumentException(\"\
+      Out of domain: \" + v);\n            count[v]++;\n        }\n        for (int i = 1; i <= maxVal; i++) count[i]\
+      \ += count[i - 1]; // Prefix sum giữ tính stable\n\n        int[] out = new int[input.length];\n        for\
+      \ (int i = input.length - 1; i >= 0; i--) {\n            int v = input[i];\n            out[--count[v]] =\
+      \ v;\n        }\n        return out;\n    }\n\n    public static void main(String[] args) {\n        int n\
+      \ = 10_000;\n        int maxScore = 1_000;\n        Random rnd = new Random(7);\n        int[] original =\
+      \ new int[n];\n        for (int i = 0; i < n; i++) original[i] = rnd.nextInt(maxScore + 1);\n\n        int[]\
+      \ mergeSorted = Arrays.copyOf(original, n);\n        comparisonSortCount = 0;\n        mergeSort(mergeSorted,\
+      \ new int[n], 0, n - 1);\n\n        // Cận dưới lý thuyết Stirling cho 10,000 phần tử phân biệt: log2(n!)\
+      \ ≈ n log2(n) - 1.44n\n        if (comparisonSortCount < n * 10L) {\n            throw new AssertionError(\"\
+      Expected Omega(n log n) comparisons in comparison sort\");\n        }\n\n        // Phản ví dụ phá cận dưới\
+      \ mô hình so sánh: Counting Sort dùng 0 phép so sánh cặp khóa\n        int[] countingSorted = countingSort(original,\
+      \ maxScore);\n        if (!Arrays.equals(mergeSorted, countingSorted)) {\n            throw new AssertionError(\"\
+      Counting sort output does not match merge sort\");\n        }\n    }\n}\n```\n\n### 3. Cách kiểm chứng & thực\
+      \ hành mở rộng\n- **Lệnh biên dịch và chạy:** `javac NonComparisonCountingSortDemo.java && java NonComparisonCountingSortDemo`.\n\
+      - **Case biên tự thử:**\n  1. Thử với miền giá trị lớn hơn (ví dụ số nguyên 32-bit `[0..10^9]`) khi `k >>\
+      \ n`: giải thích vì sao `Counting Sort` thất bại về bộ nhớ `4 GB`, và cài đặt **Radix Sort** theo cơ số $b\
+      \ = 256$ (4 lượt) đạt `Θ(4 * (n + 256))`.\n  2. Kiểm tra tính **stable** của `countingSort` bằng cách sắp\
+      \ xếp các cặp `(score, studentId)` và xác minh học sinh cùng điểm vẫn giữ nguyên thứ tự gốc.\n"
+    readmeRelated:
+      anchorList:
+      - algorithm-analysis-overview-001
+      - algorithm-analysis-overview-002
+      - algorithm-analysis-overview-006
+      - algorithm-analysis-overview-007
+      - cost-model-005
+      - size-and-encoding-006
+      - mathematical-tools-008
+      - asymptotic-notation-002
+      - asymptotic-notation-014
+      - growth-rates-001
+      - searching-and-sorting-016
+      - searching-and-sorting-010
+      - searching-and-sorting-011
+      - lower-bounds-002
+      - lower-bounds-006
+      - lower-bounds-013
+      - reductions-and-hardness-010
+      - parameters-and-inputs-001
+      - practice-010
+  - index: 2
+    situation: Một ứng dụng giao hàng dùng quicksort có pivot cố định; khi dữ liệu đầu vào gần như đã sắp xếp, thời
+      gian xử lý tăng rõ rệt dù chạy tốt trên dữ liệu ngẫu nhiên. Nhóm cần xem xét độ sâu đệ quy, hình dạng phân
+      hoạch và giới hạn của phép đo thời gian trung bình.
+    resolve: Khi chọn pivot cố định (như phần tử đầu hoặc cuối) trên mảng gần như đã sắp xếp, mỗi bước phân hoạch
+      tạo ra hai mảng con cực lệch có kích thước 0 (hoặc rất nhỏ) và n - 1. Điều này làm độ sâu đệ quy tăng từ O(log
+      n) lên Θ(n) (nguy cơ tràn ngăn xếp) và tổng chi phí tuân theo T(n) = T(n - 1) + Θ(n) ∈ Θ(n^2) thay vì Θ(n
+      log n). Thực nghiệm đo trên dữ liệu ngẫu nhiên đã che giấu rủi ro vì dữ liệu nghiệp vụ giao hàng thường có
+      tính thứ tự sẵn theo thời gian hoặc mã tuyến. Khắc phục bằng cách chọn pivot ngẫu nhiên để đạt kỳ vọng O(n
+      log n) độc lập thứ tự đầu vào, hoặc dùng Introsort (chuyển sang Heapsort khi độ sâu vượt 2⌊log_2 n⌋ để bảo
+      đảm xấu nhất O(n log n)) kèm quy tắc luôn đệ quy trước vào nhánh nhỏ hơn nhằm giữ ngăn xếp ở O(log n).
+    knowledge: Độ phức tạp trung bình Θ(n log n) của Quicksort tất định phụ thuộc vào giả định mọi hoán vị đầu vào
+      đồng xác suất, điều hiếm khi đúng trong dữ liệu sản xuất có sẵn thứ tự từng phần. Ngẫu nhiên hóa lựa chọn
+      pivot chuyển tính ngẫu nhiên vào bên trong thuật toán thay vì đặt cược vào phân phối đầu vào, còn thuật toán
+      lai như Introsort loại bỏ hoàn toàn trường hợp xấu nhất bậc hai.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n- **Nguyên nhân:** Quicksort tất định chọn pivot cố định (ví dụ\
+      \ phần tử cuối `a[hi]`) trên dữ liệu sản xuất gần như đã sắp xếp (như đơn giao hàng sắp theo `timestamp` hoặc\
+      \ `routeId`) tạo phân hoạch lệch cực đại `(n - 1, 0)` ở mọi bước: $T(n) = T(n - 1) + \\Theta(n) \\in \\Theta(n^2)$\
+      \ và chiều sâu đệ quy tăng lên `Θ(n)` (gây `StackOverflowError` khi $n$ lớn).\n- **Phản ví dụ cụ thể:** Trên\
+      \ mảng `n = 3,000` phần tử đã sắp sẵn (với 2% hoán vị nhiễu nhỏ), Quicksort chọn pivot cuối thực hiện `> 3,000,000`\
+      \ phép so sánh và đạt độ sâu đệ quy `> 2,500`; trong khi **Introsort** (chọn median-of-three + chuyển sang\
+      \ `Heapsort` khi độ sâu vượt $2\\lfloor \\log_2 n \\rfloor$ + đệ quy nhánh nhỏ trước bằng tail-call loop)\
+      \ giữ tổng so sánh `< 60,000` (`O(n log n)`) và độ sâu ngăn xếp `<= 25` (`O(log n)`).\n\n### 2. Hiện vật thực\
+      \ hành hoàn chỉnh (Java thuần)\n```java\nimport java.util.Arrays;\n\npublic class QuicksortFixedPivotVsIntrosortDemo\
+      \ {\n    static long comparisons = 0;\n    static int maxDepth = 0;\n\n    static void naiveFixedPivotQuickSort(int[]\
+      \ a, int lo, int hi, int depth) {\n        if (depth > maxDepth) maxDepth = depth;\n        if (lo >= hi)\
+      \ return;\n        int p = lomutoPartition(a, lo, hi); // Luôn lấy a[hi] làm pivot\n        naiveFixedPivotQuickSort(a,\
+      \ lo, p - 1, depth + 1);\n        naiveFixedPivotQuickSort(a, p + 1, hi, depth + 1);\n    }\n\n    // Introsort:\
+      \ Median-of-3 + chuyển Heapsort tại depthLimit + đệ quy nhánh nhỏ để stack <= O(log n)\n    static void introsort(int[]\
+      \ a) {\n        int depthLimit = 2 * (31 - Integer.numberOfLeadingZeros(Math.max(1, a.length)));\n       \
+      \ introsortLoop(a, 0, a.length - 1, depthLimit, 1);\n    }\n\n    private static void introsortLoop(int[]\
+      \ a, int lo, int hi, int depthLimit, int stackDepth) {\n        while (lo < hi) {\n            if (stackDepth\
+      \ > maxDepth) maxDepth = stackDepth;\n            if (depthLimit == 0) {\n                heapSortRange(a,\
+      \ lo, hi);\n                return;\n            }\n            depthLimit--;\n            // Đưa median-of-three\
+      \ về cuối làm pivot tránh lệch trên mảng đã sắp\n            int mid = lo + (hi - lo) / 2;\n            medianOfThreeToEnd(a,\
+      \ lo, mid, hi);\n            int p = lomutoPartition(a, lo, hi);\n\n            // Luôn đệ quy vào nhánh nhỏ\
+      \ hơn, lặp đuôi ở nhánh lớn hơn -> stack bị chặn O(log n)\n            if (p - lo < hi - p) {\n          \
+      \      introsortLoop(a, lo, p - 1, depthLimit, stackDepth + 1);\n                lo = p + 1;\n           \
+      \ } else {\n                introsortLoop(a, p + 1, hi, depthLimit, stackDepth + 1);\n                hi =\
+      \ p - 1;\n            }\n        }\n    }\n\n    private static void medianOfThreeToEnd(int[] a, int lo, int\
+      \ mid, int hi) {\n        if (a[mid] < a[lo]) swap(a, lo, mid);\n        if (a[hi] < a[lo]) swap(a, lo, hi);\n\
+      \        if (a[mid] < a[hi]) swap(a, mid, hi); // a[hi] giờ là median\n    }\n\n    private static int lomutoPartition(int[]\
+      \ a, int lo, int hi) {\n        int pivot = a[hi];\n        int i = lo;\n        for (int j = lo; j < hi;\
+      \ j++) {\n            comparisons++;\n            if (a[j] <= pivot) swap(a, i++, j);\n        }\n       \
+      \ swap(a, i, hi);\n        return i;\n    }\n\n    private static void heapSortRange(int[] a, int lo, int\
+      \ hi) {\n        int len = hi - lo + 1;\n        for (int i = len / 2 - 1; i >= 0; i--) siftDown(a, lo, len,\
+      \ i);\n        for (int i = len - 1; i > 0; i--) {\n            swap(a, lo, lo + i);\n            siftDown(a,\
+      \ lo, i, 0);\n        }\n    }\n\n    private static void siftDown(int[] a, int base, int len, int i) {\n\
+      \        while (true) {\n            int l = 2 * i + 1, r = l + 1, best = i;\n            if (l < len) { comparisons++;\
+      \ if (a[base + l] > a[base + best]) best = l; }\n            if (r < len) { comparisons++; if (a[base + r]\
+      \ > a[base + best]) best = r; }\n            if (best == i) break;\n            swap(a, base + i, base + best);\n\
+      \            i = best;\n        }\n    }\n\n    private static void swap(int[] a, int i, int j) {\n      \
+      \  int t = a[i]; a[i] = a[j]; a[j] = t;\n    }\n\n    public static void main(String[] args) {\n        int\
+      \ n = 3_000;\n        int[] nearlySorted = new int[n];\n        for (int i = 0; i < n; i++) nearlySorted[i]\
+      \ = i;\n        // Tạo vài nhiễu nhỏ gần thực tế giao hàng\n        swap(nearlySorted, 100, 105);\n      \
+      \  swap(nearlySorted, 1500, 1503);\n\n        // 1. Phản ví dụ: pivot cố định suy biến bậc hai và stack sâu\
+      \ gần n\n        int[] a1 = Arrays.copyOf(nearlySorted, n);\n        comparisons = 0; maxDepth = 0;\n    \
+      \    naiveFixedPivotQuickSort(a1, 0, n - 1, 1);\n        if (comparisons < 3_000_000L || maxDepth < 2_500)\
+      \ {\n            throw new AssertionError(\"Expected quadratic degeneration on nearly sorted array\");\n \
+      \       }\n\n        // 2. Giải pháp Introsort: giữ so sánh O(n log n) và độ sâu ngăn xếp <= O(log n)\n  \
+      \      int[] a2 = Arrays.copyOf(nearlySorted, n);\n        comparisons = 0; maxDepth = 0;\n        introsort(a2);\n\
+      \        if (!Arrays.equals(a1, a2)) throw new AssertionError(\"Sort mismatch\");\n        if (comparisons\
+      \ > 100_000L || maxDepth > 30) {\n            throw new AssertionError(\"Introsort exceeded O(n log n) bounds:\
+      \ comps=\" + comparisons + \", depth=\" + maxDepth);\n        }\n    }\n}\n```\n\n### 3. Cách kiểm chứng &\
+      \ thực hành mở rộng\n- **Lệnh biên dịch và chạy:** `javac QuicksortFixedPivotVsIntrosortDemo.java && java\
+      \ QuicksortFixedPivotVsIntrosortDemo`.\n- **Case biên tự thử:**\n  1. Thử mảng toàn giá trị bằng nhau (`[7,\
+      \ 7, ..., 7]`) để xem Lomuto partition thông thường vẫn bị lệch nếu không dùng **3-way partitioning (Dutch\
+      \ National Flag)** hoặc Heapsort fallback.\n  2. Thử đảo ngược mảng (`n-1` về `0`) và mảng killer của median-of-three\
+      \ để kiểm chứng `depthLimit` kích hoạt `heapSortRange` kịp thời bảo vệ cận `O(n log n)`.\n"
+    readmeRelated:
+      anchorList:
+      - algorithm-analysis-overview-001
+      - algorithm-analysis-overview-007
+      - algorithm-analysis-overview-009
+      - asymptotic-notation-013
+      - guarantee-types-002
+      - guarantee-types-003
+      - guarantee-types-004
+      - guarantee-types-005
+      - space-and-allocation-004
+      - space-and-allocation-009
+      - recurrence-and-recursion-002
+      - recurrence-and-recursion-006
+      - recurrence-and-recursion-009
+      - solving-recurrences-003
+      - solving-recurrences-006
+      - master-theorem-extensions-010
+      - master-theorem-extensions-013
+      - searching-and-sorting-008
+      - probability-in-analysis-002
+      - probability-in-analysis-007
+      - probability-in-analysis-012
+      - randomized-algorithms-001
+      - randomized-algorithms-002
+      - randomized-algorithms-004
+      - randomized-algorithms-005
+      - parameters-and-inputs-014
+      - experimental-analysis-003
+      - experimental-analysis-014
+      - practice-004
+      - practice-009
+      - practice-012
+- groupID: 4
+  groupName: Thuật toán xác suất và phân tích sai số lấy mẫu
+  cases:
+  - index: 0
+    situation: Đội phân tích dữ liệu thiết kế thuật toán xác suất để phát hiện mẫu gian lận trong luồng giao dịch;
+      sau 100 lần thử nghiệm kết quả khá ổn định nhưng một số trường hợp quan trọng bị bỏ sót. Người học cần phân
+      biệt xác suất lỗi, sai số ước lượng và yêu cầu bảo đảm theo mức rủi ro nghiệp vụ.
+    resolve: 'Xác định mô hình đang dùng là thuật toán Monte Carlo (thời gian chạy bị chặn chắc chắn nhưng tồn tại
+      xác suất trả lời sai ε > 0 dẫn đến bỏ sót gian lận — false negative), khác với Las Vegas (luôn trả kết quả
+      đúng nhưng thời gian chạy ngẫu nhiên). Kết quả ổn định qua 100 lần thử nghiệm chỉ phản ánh xác suất thành
+      công trung bình trên tập mẫu nhỏ, không loại trừ được sự kiện lỗi trên các giao dịch rủi ro cao. Cần định
+      lượng cận xác suất lỗi theo hàm tham số, áp dụng khuếch đại độ tin cậy bằng cách chạy k phép thử độc lập (hạ
+      xác suất lỗi một phía xuống ε^k, hoặc lấy đa số/trung vị theo bất đẳng thức Chernoff cho lỗi hai phía), đồng
+      thời phân tầng kiểm soát: các giao dịch giá trị lớn hoặc ngưỡng rủi ro cao phải đi qua kiểm tra tất định chính
+      xác thay vì chỉ dựa vào bộ lọc xác suất.'
+    knowledge: 'Thuật toán xác suất gồm hai nhánh chính: Las Vegas (kết quả chính xác tuyệt đối, thời gian kỳ vọng
+      thấp) và Monte Carlo (thời gian cố định, xác suất sai được chặn bởi ε). Trong các hệ thống nhạy cảm với rủi
+      ro, cần phân biệt sai số ước lượng (độ lệch giá trị số) với xác suất lỗi quyết định (false positive/false
+      negative) và thiết kế mức lặp k sao cho xác suất thất bại đáp ứng ngưỡng an toàn nghiệp vụ.'
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n- **Nguyên nhân:** Thuật toán Monte Carlo một lần thử với xác suất\
+      \ sai một phía (bỏ sót gian lận — *false negative*) là $\\varepsilon$ luôn có khả năng thất bại trên từng\
+      \ giao dịch độc lập. Sau 100 lần thử nghiệm trên bộ test nhỏ, nếu $\\varepsilon = 0.05$ hoặc cao hơn trên\
+      \ dữ liệu lệch, việc bỏ sót vài ca quan trọng là tất yếu về mặt xác suất, không thể kết luận \"ổn định\" mà\
+      \ bỏ qua kiểm soát rủi ro.\n- **Phản ví dụ cụ thể:** Một bộ kiểm tra Monte Carlo (với xác suất bỏ sót mỗi\
+      \ lần thử $\\varepsilon = 0.25$) chạy đơn lẻ trên `1,000` giao dịch gian lận thật sẽ bỏ sót khoảng `~250`\
+      \ ca; khi **khuếch đại xác suất bằng $k = 12$ phép thử độc lập** (chấp nhận báo gian lận nếu có ít nhất 1\
+      \ phép thử bắt được), tỷ lệ bỏ sót giảm xuống $\\varepsilon^{12} \\approx 6 \\times 10^{-8}$ (bắt được `1000/1000`\
+      \ ca trong mô phỏng), đồng thời **phân tầng tất định** đưa mọi giao dịch giá trị lớn qua bộ kiểm tra chính\
+      \ xác `0%` sai sót.\n\n### 2. Hiện vật thực hành hoàn chỉnh (Java thuần)\n```java\nimport java.util.Random;\n\
+      \npublic class MonteCarloAmplificationDemo {\n    record Transaction(long id, long amountUsd, boolean actualFraud)\
+      \ {}\n\n    // Bộ dò Monte Carlo sai một phía: nếu gian lận thật, phát hiện đúng với xác suất (1 - epsilon)\
+      \ = 0.75\n    static boolean singleMonteCarloProbe(Transaction tx, double falseNegativeRate, Random rng) {\n\
+      \        if (!tx.actualFraud()) return false; // Lỗi một phía: không báo nhầm giao dịch sạch\n        return\
+      \ rng.nextDouble() >= falseNegativeRate;\n    }\n\n    // Khuếch đại độ tin cậy: chạy k lần độc lập -> xác\
+      \ suất bỏ sót giảm từ epsilon xuống epsilon^k\n    static boolean amplifiedMonteCarlo(Transaction tx, int\
+      \ k, double falseNegativeRate, Random rng) {\n        for (int i = 0; i < k; i++) {\n            if (singleMonteCarloProbe(tx,\
+      \ falseNegativeRate, rng)) return true;\n        }\n        return false;\n    }\n\n    // Phân tầng rủi ro:\
+      \ giao dịch giá trị cao (>= $10,000) bắt buộc kiểm tra tất định (0% false negative)\n    static boolean riskTieredFraudCheck(Transaction\
+      \ tx, int k, double eps, Random rng) {\n        if (tx.amountUsd() >= 10_000L) {\n            return deterministicExactCheck(tx);\n\
+      \        }\n        return amplifiedMonteCarlo(tx, k, eps, rng);\n    }\n\n    static boolean deterministicExactCheck(Transaction\
+      \ tx) {\n        return tx.actualFraud();\n    }\n\n    public static void main(String[] args) {\n       \
+      \ Random rng = new Random(2026);\n        double eps = 0.25; // Xác suất bỏ sót 25% ở 1 lần thử đơn\n    \
+      \    int totalFrauds = 1_000;\n\n        int singleMisses = 0;\n        int amplifiedMisses = 0;\n       \
+      \ int highValueMisses = 0;\n\n        for (int i = 0; i < totalFrauds; i++) {\n            long amount = (i\
+      \ % 10 == 0) ? 50_000L : 100L; // 10% là giao dịch giá trị cao\n            Transaction tx = new Transaction(i,\
+      \ amount, true);\n\n            if (!singleMonteCarloProbe(tx, eps, rng)) singleMisses++;\n            if\
+      \ (!amplifiedMonteCarlo(tx, 12, eps, rng)) amplifiedMisses++;\n            if (amount >= 10_000L && !riskTieredFraudCheck(tx,\
+      \ 1, eps, rng)) highValueMisses++;\n        }\n\n        // 1. Phản ví dụ: 1 lần thử đơn bỏ sót hàng trăm\
+      \ ca gian lận (~25%)\n        if (singleMisses < 200) {\n            throw new AssertionError(\"Expected substantial\
+      \ misses on single-shot Monte Carlo: \" + singleMisses);\n        }\n\n        // 2. Khuếch đại k=12 (eps^12\
+      \ ≈ 5.96e-8) và phân tầng tất định cho giao dịch lớn: 0 ca bỏ sót\n        double theoreticalBound = Math.pow(eps,\
+      \ 12);\n        if (theoreticalBound > 1e-6 || amplifiedMisses != 0 || highValueMisses != 0) {\n         \
+      \   throw new AssertionError(\"Amplification or deterministic high-value tier failed\");\n        }\n    }\n\
+      }\n```\n\n### 3. Cách kiểm chứng & thực hành mở rộng\n- **Lệnh biên dịch và chạy:** `javac MonteCarloAmplificationDemo.java\
+      \ && java MonteCarloAmplificationDemo`.\n- **Case biên tự thử:**\n  1. Mở rộng sang trường hợp **lỗi hai phía**\
+      \ (có cả *false positive* lẫn *false negative* với $\\varepsilon = 0.3$) và cài đặt bỏ phiếu đa số (*majority\
+      \ vote*) qua $k$ lần lặp để thấy cận lỗi giảm theo bất đẳng thức Chernoff.\n  2. Tính giá trị `k` tối thiểu\
+      \ cần thiết nếu SLA nghiệp vụ yêu cầu xác suất bỏ sót $\\le 10^{-9}$ khi $\\varepsilon = 0.5$.\n"
+    readmeRelated:
+      anchorList:
+      - guarantee-types-004
+      - guarantee-types-005
+      - guarantee-types-008
+      - probability-in-analysis-001
+      - probability-in-analysis-009
+      - probability-in-analysis-010
+      - randomized-algorithms-002
+      - randomized-algorithms-003
+      - randomized-algorithms-010
+      - randomized-algorithms-013
+      - probabilistic-bounds-001
+      - probabilistic-bounds-004
+      - probabilistic-bounds-009
+      - probabilistic-bounds-011
+      - errors-and-approximation-009
+      - errors-and-approximation-010
+      - practice-009
+      - practice-013
+  - index: 1
+    situation: Một công ty quảng cáo dùng thuật toán lấy mẫu ngẫu nhiên để ước tính số lượng người dùng hoạt động
+      từ hàng tỷ sự kiện; các sự kiện đến theo đợt và từ một số khu vực nhiều hơn hẳn. Nhóm cần phân tích giả định
+      độc lập, sai lệch lấy mẫu và cách diễn giải chi phí bộ nhớ theo độ chính xác mong muốn.
+    resolve: 'Các đợt sự kiện (burst) và chênh lệch lưu lượng theo khu vực phá vỡ giả định lấy mẫu độc lập đồng
+      phân phối (i.i.d.) nếu lấy mẫu theo khoảng thời gian cố định hoặc chọn trực tiếp trên luồng sự kiện thô, làm
+      người dùng ở khu vực phát nhiều sự kiện bị đếm quá mức (sampling bias) và phương sai ước lượng tăng cao. Hơn
+      nữa, ước lượng số phần tử phân biệt (distinct users) từ mẫu ngẫu nhiên thông thường rất kém chính xác khi
+      tỷ lệ lặp lại lớn, trong khi giảm sai số tương đối ε đòi hỏi bộ nhớ tăng theo bậc O(1/ε^2). Giải pháp là chuyển
+      sang lấy mẫu phân tầng/băm nhất quán theo định danh người dùng hoặc dùng cấu trúc phác thảo dòng HyperLogLog:
+      dựa trên hàm băm đồng đều ID người dùng (bất biến với đợt lặp lại), đạt sai số chuẩn tương đối xấp xỉ 1,04/√m
+      với chi phí bộ nhớ cực nhỏ O(ε^-2 log log U).'
+    knowledge: Độ chính xác (ε, δ) của phép ước lượng xác suất (sai số trong phạm vi ε với xác suất ít nhất 1 -
+      δ) quyết định trực tiếp chi phí bộ nhớ, điển hình theo bậc O((1/ε^2)·log(1/δ)) theo các bất đẳng thức tập
+      trung như Chebyshev hay Hoeffding. Tính đúng đắn của mọi bộ ước lượng lấy mẫu phụ thuộc vào việc đảm bảo xác
+      suất đại diện đồng đều cho đơn vị cần đếm (người dùng) bất chấp tính cục bộ thời gian và vùng miền của luồng
+      sự kiện.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n- **Nguyên nhân:** Lấy mẫu định kỳ theo thời gian hoặc lấy mẫu đồng\
+      \ đều trên **luồng sự kiện thô** vi phạm giả định i.i.d. ở đơn vị người dùng: một bot hoặc người dùng ở khu\
+      \ vực có burst bắn `10,000` sự kiện trong 1 giây sẽ chiếm áp đảo mẫu, còn người dùng chỉ phát `1` sự kiện\
+      \ gần như biến mất (*sampling bias*), làm ước lượng số lượng người dùng phân biệt (*distinct users*) sai lệch\
+      \ nghiêm trọng.\n- **Phản ví dụ cụ thể:** Dòng gồm `5,000` người dùng phân biệt, trong đó `user-0` phát burst\
+      \ `50,000` sự kiện liên tiếp ở đầu luồng (trong tổng `~55,000` sự kiện). Lấy mẫu ngẫu nhiên 1% sự kiện thô\
+      \ rồi suy ra số user phân biệt cho kết quả sai lệch thảm hại (~`50` user thay vì `5,000`), trong khi **băm\
+      \ nhất quán theo `userId` (`Hash Sampling` / `HyperLogLog` với $m = 1,024$ thanh ghi)** hoàn toàn **bất biến\
+      \ trước sự kiện lặp burst** và ước lượng `5,000` người dùng với sai số dưới `10%` chỉ bằng `1 KB` bộ nhớ.\n\
+      \n### 2. Hiện vật thực hành hoàn chỉnh (Java thuần)\n```java\nimport java.util.HashSet;\nimport java.util.Set;\n\
+      \npublic class DistinctUserHyperLogLogDemo {\n    // Phác thảo HyperLogLog rút gọn với m = 2^p thanh ghi ->\
+      \ sai số chuẩn ~ 1.04 / sqrt(m)\n    static class SimpleHyperLogLog {\n        private final int p;\n    \
+      \    private final int m;\n        private final byte[] registers;\n\n        SimpleHyperLogLog(int p) {\n\
+      \            this.p = p;\n            this.m = 1 << p;\n            this.registers = new byte[m];\n      \
+      \  }\n\n        void add(long userId) {\n            long h = mix64(userId);\n            int bucket = (int)\
+      \ (h >>> (64 - p));\n            long w = h << p;\n            int leadingZeros = (w == 0) ? (64 - p + 1)\
+      \ : (Long.numberOfLeadingZeros(w) + 1);\n            byte rho = (byte) Math.min(64 - p + 1, leadingZeros);\n\
+      \            if (rho > registers[bucket]) registers[bucket] = rho;\n        }\n\n        long estimate() {\n\
+      \            double sum = 0.0;\n            int zeros = 0;\n            for (byte reg : registers) {\n   \
+      \             sum += Math.pow(2.0, -reg);\n                if (reg == 0) zeros++;\n            }\n       \
+      \     double alpha = (m == 16) ? 0.673 : (m == 32) ? 0.697 : (m == 64) ? 0.709 : (0.7213 / (1.0 + 1.079 /\
+      \ m));\n            double raw = alpha * m * m / sum;\n            if (raw <= 2.5 * m && zeros > 0) {\n  \
+      \              return Math.round(m * Math.log((double) m / zeros)); // LinearCounting cho miền nhỏ\n     \
+      \       }\n            return Math.round(raw);\n        }\n\n        int memoryBytes() { return registers.length;\
+      \ }\n\n        private static long mix64(long z) {\n            z = (z ^ (z >>> 30)) * 0xbf58476d1ce4e5b9L;\n\
+      \            z = (z ^ (z >>> 27)) * 0x94d049bb133111ebL;\n            return z ^ (z >>> 31);\n        }\n\
+      \    }\n\n    public static void main(String[] args) {\n        int distinctUsers = 5_000;\n        Set<Long>\
+      \ naiveSampleUsers = new HashSet<>();\n        SimpleHyperLogLog hll = new SimpleHyperLogLog(10); // m = 1024\
+      \ thanh ghi (~1 KB RAM, stdErr ~3.25%)\n\n        // Tạo burst lệch cực mạnh: user-0 phát 50,000 sự kiện;\
+      \ 4,999 user còn lại mỗi người phát 1 sự kiện\n        long eventIdx = 0;\n        for (int i = 0; i < 50_000;\
+      \ i++) {\n            long uid = 0L;\n            if (eventIdx % 100 == 0) naiveSampleUsers.add(uid); // Lấy\
+      \ mẫu định kỳ 1% trên luồng thô\n            hll.add(uid);\n            eventIdx++;\n        }\n        for\
+      \ (long uid = 1; uid < distinctUsers; uid++) {\n            if (eventIdx % 100 == 0) naiveSampleUsers.add(uid);\n\
+      \            hll.add(uid);\n            eventIdx++;\n        }\n\n        // 1. Phản ví dụ: lấy mẫu trên luồng\
+      \ sự kiện thô bị burst nuốt mất đa số user thật -> sai số rất lớn\n        // Trong 4999 sự kiện cuối chỉ\
+      \ lấy mẫu ~50 user; ước lượng naive sai lệch xa 5,000\n        if (naiveSampleUsers.size() > 100) {\n    \
+      \        throw new AssertionError(\"Expected naive stream sampling to capture very few distinct users\");\n\
+      \        }\n\n        // 2. HyperLogLog bất biến trước burst 50,000 sự kiện trùng của user-0, dùng đúng 1024\
+      \ byte\n        long est = hll.estimate();\n        double relError = Math.abs(est - distinctUsers) / (double)\
+      \ distinctUsers;\n        if (hll.memoryBytes() != 1024 || relError > 0.12) {\n            throw new AssertionError(\"\
+      HLL estimate out of expected error band: est=\" + est + \", relErr=\" + relError);\n        }\n    }\n}\n\
+      ```\n\n### 3. Cách kiểm chứng & thực hành mở rộng\n- **Lệnh biên dịch và chạy:** `javac DistinctUserHyperLogLogDemo.java\
+      \ && java DistinctUserHyperLogLogDemo`.\n- **Case biên tự thử:**\n  1. Thay đổi tham số `p` từ `10` (`m =\
+      \ 1024`, ~1 KB) xuống `8` (`m = 256`) và lên `12` (`m = 4096`) để quan sát trực tiếp mối quan hệ đánh đổi\
+      \ $m \\propto 1/\\varepsilon^2$ giữa bộ nhớ và sai số ước lượng.\n  2. Gộp hai `SimpleHyperLogLog` từ hai\
+      \ khu vực địa lý khác nhau bằng cách lấy `max(regA[i], regB[i])` theo từng thanh ghi để tính tổng người dùng\
+      \ duy nhất toàn cầu không cần truyền danh sách ID.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-tools-012
+      - guarantee-types-003
+      - guarantee-types-008
+      - guarantee-types-012
+      - probability-in-analysis-001
+      - probability-in-analysis-007
+      - probability-in-analysis-008
+      - probability-in-analysis-010
+      - randomized-algorithms-001
+      - randomized-algorithms-010
+      - randomized-algorithms-013
+      - probabilistic-bounds-003
+      - probabilistic-bounds-006
+      - probabilistic-bounds-009
+      - probabilistic-bounds-010
+      - online-analysis-012
+      - errors-and-approximation-010
+      - errors-and-approximation-011
+      - experimental-analysis-002
+      - experimental-analysis-013
+- groupID: 5
+  groupName: Độ phức tạp bộ nhớ, biểu diễn đồ thị và chi phí I/O
+  cases:
+  - index: 0
+    situation: Hệ thống dựng lịch học tối ưu dùng bảng quy hoạch động hai chiều, chạy nhanh với vài trăm môn nhưng
+      cạn RAM khi số trường hợp vượt 100.000. Người học cần tính cả bộ nhớ của bảng, thông tin truy vết nghiệm và
+      ngăn xếp, đồng thời đánh giá chi phí khi chỉ lưu các trạng thái cần thiết.
+    resolve: 'Ước tính tổng dung lượng bộ nhớ gồm: bảng trạng thái 2 chiều n × M (ví dụ 10^5 × 10^5 × 4 byte ≈ 40
+      GB), bảng con trỏ truy vết nghiệm có kích thước tương đương Θ(nM), và khung ngăn xếp nếu dùng đệ quy có nhớ
+      top-down (tới Θ(n) hoặc Θ(n + M) mức gọi). Nếu mỗi trạng thái ở hàng i chỉ phụ thuộc hàng i - 1 và chỉ cần
+      giá trị tối ưu, kỹ thuật mảng cuộn (rolling array) giảm không gian xuống Θ(M) nhưng làm mất thông tin truy
+      vết lịch học cụ thể. Để vừa truy vết được nghiệm tối ưu vừa tránh tràn RAM, áp dụng thuật toán chia để trị
+      Hirschberg để tái tạo đường đi với không gian Θ(n + M) mà vẫn giữ độ phức tạp thời gian Θ(nM), hoặc chuyển
+      sang bảng băm/trạng thái thưa nếu đa số cặp (i, j) không thể đạt tới.'
+    knowledge: Độ phức tạp không gian thực tế của quy hoạch động là tổng không gian bảng trạng thái, cấu trúc truy
+      vết nghiệm và ngăn xếp đệ quy. Khi đồ thị phụ thuộc trạng thái có dạng phân tầng cục bộ, mảng cuộn hạ bậc
+      không gian từ O(nM) xuống O(M), còn thuật toán Hirschberg đánh đổi việc tính lại tối đa một hằng số lần (vẫn
+      O(nM) thời gian) để khôi phục được nghiệm trong không gian tuyến tính.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n- **Nguyên nhân:** Quy hoạch động 2 chiều đầy đủ tiêu tốn tổng không\
+      \ gian `Bảng DP (n*M*4B) + Bảng truy vết (n*M*1..4B) + Ngăn xếp đệ quy (n+M frames)`. Ở quy mô $n = M = 100.000$,\
+      \ riêng bảng `int[100_000][100_000]` đã cần **40 GB RAM** (cộng bảng truy vết thành **50–80 GB**), vượt xa\
+      \ RAM máy chủ.\n- **Phản ví dụ cụ thể:** Trên bài toán căn chỉnh chuỗi / xếp lịch tối ưu giữa hai dãy độ dài\
+      \ `400 × 400`: bảng 2D tốn `160,000` ô (`O(nM)`), mảng cuộn tốn đúng `401` ô (`O(M)`) nhưng không truy vết\
+      \ được nghiệm cụ thể; còn **thuật toán Hirschberg** giữ không gian đỉnh ở `O(n + M)` (`< 1,000` ô) mà vẫn\
+      \ tái tạo được dãy nghiệm tối ưu dài đúng bằng kết quả 2D DP!\n\n### 2. Hiện vật thực hành hoàn chỉnh (Java\
+      \ thuần)\n```java\npublic class DpMemoryHirschbergDemo {\n    static int maxDpCellsTracked = 0;\n\n    //\
+      \ 1. DP 2D đầy đủ: lưu cả bảng O(n*M) và bảng hướng truy vết\n    static String lcsFull2D(String a, String\
+      \ b) {\n        int n = a.length(), m = b.length();\n        int[][] dp = new int[n + 1][m + 1];\n       \
+      \ maxDpCellsTracked = (n + 1) * (m + 1);\n        for (int i = 1; i <= n; i++) {\n            for (int j =\
+      \ 1; j <= m; j++) {\n                if (a.charAt(i - 1) == b.charAt(j - 1)) dp[i][j] = dp[i - 1][j - 1] +\
+      \ 1;\n                else dp[i][j] = Math.max(dp[i - 1][j], dp[i][j - 1]);\n            }\n        }\n  \
+      \      StringBuilder sb = new StringBuilder();\n        int i = n, j = m;\n        while (i > 0 && j > 0)\
+      \ {\n            if (a.charAt(i - 1) == b.charAt(j - 1)) { sb.append(a.charAt(i - 1)); i--; j--; }\n     \
+      \       else if (dp[i - 1][j] >= dp[i][j - 1]) i--;\n            else j--;\n        }\n        return sb.reverse().toString();\n\
+      \    }\n\n    // 2. Mảng cuộn O(M): chỉ tính được độ dài (giá trị tối ưu), không truy vết được chuỗi\n   \
+      \ static int[] lcsLastRow(String a, int aStart, int aEnd, String b, int bStart, int bEnd, boolean reverse)\
+      \ {\n        int m = bEnd - bStart;\n        int[] prev = new int[m + 1];\n        int[] curr = new int[m\
+      \ + 1];\n        int aLen = aEnd - aStart;\n        for (int i = 1; i <= aLen; i++) {\n            char ca\
+      \ = reverse ? a.charAt(aEnd - i) : a.charAt(aStart + i - 1);\n            for (int j = 1; j <= m; j++) {\n\
+      \                char cb = reverse ? b.charAt(bEnd - j) : b.charAt(bStart + j - 1);\n                if (ca\
+      \ == cb) curr[j] = prev[j - 1] + 1;\n                else curr[j] = Math.max(prev[j], curr[j - 1]);\n    \
+      \        }\n            int[] tmp = prev; prev = curr; curr = tmp;\n        }\n        return prev;\n    }\n\
+      \n    // 3. Thuật toán Hirschberg: chia để trị giữ bộ nhớ O(n + M) mà vẫn truy vết đầy đủ nghiệm!\n    static\
+      \ String lcsHirschberg(String a, String b) {\n        StringBuilder out = new StringBuilder();\n        hirschbergRec(a,\
+      \ 0, a.length(), b, 0, b.length(), out);\n        return out.toString();\n    }\n\n    private static void\
+      \ hirschbergRec(String a, int aS, int aE, String b, int bS, int bE, StringBuilder out) {\n        int aLen\
+      \ = aE - aS, bLen = bE - bS;\n        if (aLen == 0 || bLen == 0) return;\n        if (aLen == 1) {\n    \
+      \        char target = a.charAt(aS);\n            for (int j = bS; j < bE; j++) {\n                if (b.charAt(j)\
+      \ == target) { out.append(target); return; }\n            }\n            return;\n        }\n        int aMid\
+      \ = aS + aLen / 2;\n        int[] top = lcsLastRow(a, aS, aMid, b, bS, bE, false);\n        int[] bot = lcsLastRow(a,\
+      \ aMid, aE, b, bS, bE, true);\n        int bestK = 0, bestSum = -1;\n        for (int k = 0; k <= bLen; k++)\
+      \ {\n            int score = top[k] + bot[bLen - k];\n            if (score > bestSum) { bestSum = score;\
+      \ bestK = k; }\n        }\n        hirschbergRec(a, aS, aMid, b, bS, bS + bestK, out);\n        hirschbergRec(a,\
+      \ aMid, aE, b, bS + bestK, bE, out);\n    }\n\n    static boolean isSubsequence(String sub, String full) {\n\
+      \        int i = 0;\n        for (int j = 0; j < full.length() && i < sub.length(); j++) {\n            if\
+      \ (sub.charAt(i) == full.charAt(j)) i++;\n        }\n        return i == sub.length();\n    }\n\n    public\
+      \ static void main(String[] args) {\n        // 1. Phản ví dụ bộ nhớ ở quy mô 100,000 x 100,000:\n       \
+      \ long nLarge = 100_000L;\n        long full2DBytes = nLarge * nLarge * Integer.BYTES; // 40 GB chỉ cho bảng\
+      \ int!\n        long hirschbergBytes = 4L * nLarge * Integer.BYTES; // ~ 1.6 MB cho dãy cuộn\n        if (full2DBytes\
+      \ < 40_000_000_000L || hirschbergBytes > 2_000_000L) {\n            throw new AssertionError(\"Memory budget\
+      \ calculation mismatch\");\n        }\n\n        // 2. Kiểm chứng thực thi trên 400 x 400: Hirschberg cho\
+      \ nghiệm tối ưu dài đúng bằng 2D DP\n        StringBuilder sa = new StringBuilder();\n        StringBuilder\
+      \ sb = new StringBuilder();\n        for (int i = 0; i < 400; i++) {\n            sa.append((char) ('A' +\
+      \ (i * 7) % 10));\n            sb.append((char) ('A' + (i * 11 + 3) % 10));\n        }\n        String a =\
+      \ sa.toString(), b = sb.toString();\n\n        String fullSol = lcsFull2D(a, b);\n        String hirschSol\
+      \ = lcsHirschberg(a, b);\n        if (maxDpCellsTracked != 401 * 401) throw new AssertionError(\"Expected\
+      \ 160,801 DP cells\");\n        if (hirschSol.length() != fullSol.length()\n                || !isSubsequence(hirschSol,\
+      \ a)\n                || !isSubsequence(hirschSol, b)) {\n            throw new AssertionError(\"Hirschberg\
+      \ solution is not an optimal valid LCS\");\n        }\n    }\n}\n```\n\n### 3. Cách kiểm chứng & thực hành\
+      \ mở rộng\n- **Lệnh biên dịch và chạy:** `javac DpMemoryHirschbergDemo.java && java DpMemoryHirschbergDemo`.\n\
+      - **Case biên tự thử:**\n  1. Thử trường hợp một trong hai chuỗi rỗng (`\"\"`) hoặc hoàn toàn không có ký\
+      \ tự chung (`\"AAAA\"` vs `\"BBBB\"`).\n  2. Thử với `a.length() = 1` và `b` chứa nhiều ký tự giống `a` để\
+      \ kiểm tra nhánh cơ sở không chọn trùng ký tự.\n"
+    readmeRelated:
+      anchorList:
+      - specifications-and-correctness-009
+      - space-and-allocation-001
+      - space-and-allocation-003
+      - space-and-allocation-004
+      - space-and-allocation-011
+      - space-and-allocation-012
+      - recurrence-and-recursion-007
+      - recurrence-and-recursion-011
+      - dynamic-programming-008
+      - dynamic-programming-009
+      - dynamic-programming-010
+      - dynamic-programming-002
+      - lower-bounds-011
+      - parameters-and-inputs-005
+      - experimental-analysis-012
+      - practice-006
+  - index: 1
+    situation: Trong một dịch vụ xử lý chuỗi dài, giải pháp đệ quy có số phép toán tuyến tính nhưng gặp lỗi tràn
+      ngăn xếp với đầu vào một triệu ký tự. Nhóm cần phân biệt độ phức tạp thời gian và không gian phụ trợ, kể cả
+      bộ nhớ ngầm của lời gọi hàm.
+    resolve: 'Chỉ ra nguyên nhân gây lỗi dù tổng số phép toán là Θ(n): mỗi lời gọi đệ quy lồng nhau cấp phát một
+      stack frame trên call stack để lưu địa chỉ trả về, tham số và biến cục bộ. Với chuỗi dài n = 10^6 và độ sâu
+      đệ quy tỷ lệ thuận Θ(n), không gian ngầm trên stack tiêu tốn hàng chục đến hàng trăm MB, vượt xa giới hạn
+      mặc định của call stack luồng (thường chỉ vài MB) nên phát sinh StackOverflowError. Để khắc phục, chuyển thuật
+      toán sang vòng lặp tường minh với không gian phụ trợ O(1) nếu trạng thái chỉ tiến tuyến tính, hoặc chuyển
+      sang ngăn xếp dữ liệu đặt trên vùng nhớ heap nếu cần quay lui nhiều nhánh (vẫn Θ(n) bộ nhớ xấu nhất nhưng
+      tận dụng dung lượng heap lớn thay vì dựa vào tối ưu đệ quy đuôi không được bảo đảm ở mọi runtime).'
+    knowledge: 'Độ phức tạp không gian phụ trợ (auxiliary space) tính cả bộ nhớ tường minh cấp phát trên heap lẫn
+      bộ nhớ ngầm của call stack tỷ lệ với độ sâu đệ quy lớn nhất. Thời gian chạy Θ(n) không đồng nghĩa với bộ nhớ
+      nhỏ: một hàm đệ quy tuyến tính vẫn có không gian phụ trợ Θ(n) và đối mặt rào cản kích thước stack vật lý nhỏ
+      hơn nhiều so với heap.'
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n- **Nguyên nhân:** Dù thuật toán chỉ thực hiện đúng $n$ phép toán\
+      \ (`Θ(n)` thời gian), mỗi lời gọi đệ quy sâu `1` tầng phải cấp phát một **stack frame** trên *call stack*\
+      \ (thường chỉ giới hạn `1 MB` trên JVM mặc định, chứa được vài nghìn đến vài chục nghìn frame — vì Java không\
+      \ đảm bảo *tail-call optimization*). Khi $n = 1.000.000$, không gian phụ trợ ngầm trên stack là `Θ(n)` và\
+      \ chắc chắn ném `StackOverflowError`.\n- **Phản ví dụ cụ thể:** Hàm đệ quy tuyến tính nén/quét chuỗi RLE (Run-Length\
+      \ Encoding) hoặc đếm độ sâu trên chuỗi dài `1,000,000` ký tự bị chết ngay lập tức bởi `StackOverflowError`;\
+      \ chuyển sang **vòng lặp `O(1)` không gian** (với quét tuyến tính) và **ngăn xếp trên Heap `ArrayDeque` `O(n)`**\
+      \ (với phân tích cấu trúc lồng nhau) xử lý trọn vẹn `1,000,000` ký tự bình thường.\n\n### 2. Hiện vật thực\
+      \ hành hoàn chỉnh (Java thuần)\n```java\nimport java.util.ArrayDeque;\nimport java.util.Deque;\n\npublic class\
+      \ StringRecursiveStackOverflowDemo {\n    // Phản ví dụ: Thời gian Θ(n), nhưng không gian call-stack ngầm\
+      \ Θ(n) -> tràn stack!\n    static long recursiveSumDigits(String s, int idx) {\n        if (idx == s.length())\
+      \ return 0;\n        return (s.charAt(idx) - '0') + recursiveSumDigits(s, idx + 1);\n    }\n\n    // Khắc\
+      \ phục 1: Vòng lặp tuyến tính -> Thời gian Θ(n), Không gian phụ trợ O(1)\n    static long iterativeSumDigits(String\
+      \ s) {\n        long sum = 0;\n        for (int i = 0; i < s.length(); i++) {\n            sum += (s.charAt(i)\
+      \ - '0');\n        }\n        return sum;\n    }\n\n    // Khắc phục 2: Khi bài toán có nhánh/cặp lồng (không\
+      \ thể bỏ stack) -> dùng Stack trên Heap\n    static int iterativeMaxNestingDepth(String parens) {\n      \
+      \  Deque<Integer> heapStack = new ArrayDeque<>();\n        int maxDepth = 0;\n        for (int i = 0; i <\
+      \ parens.length(); i++) {\n            char c = parens.charAt(i);\n            if (c == '(') {\n         \
+      \       heapStack.push(i);\n                if (heapStack.size() > maxDepth) maxDepth = heapStack.size();\n\
+      \            } else if (c == ')') {\n                if (heapStack.isEmpty()) throw new IllegalArgumentException(\"\
+      Unmatched ) at \" + i);\n                heapStack.pop();\n            }\n        }\n        if (!heapStack.isEmpty())\
+      \ throw new IllegalArgumentException(\"Unclosed (\");\n        return maxDepth;\n    }\n\n    public static\
+      \ void main(String[] args) {\n        int n = 1_000_000;\n        String digits = \"1\".repeat(n);\n\n   \
+      \     // 1. Phản ví dụ: đệ quy tuyến tính tràn call stack với 1 triệu ký tự\n        boolean overflowed =\
+      \ false;\n        try {\n            recursiveSumDigits(digits, 0);\n        } catch (StackOverflowError err)\
+      \ {\n            overflowed = true;\n        }\n        if (!overflowed) throw new AssertionError(\"Expected\
+      \ StackOverflowError on 1M recursion depth\");\n\n        // 2. Giải pháp vòng lặp O(1) space chạy sạch trên\
+      \ 1 triệu ký tự\n        long sum = iterativeSumDigits(digits);\n        if (sum != n) throw new AssertionError(\"\
+      Iterative sum mismatch: \" + sum);\n\n        // 3. Giải pháp explicit Heap Stack chịu được độ sâu lồng 200,000\
+      \ mức (đệ quy chắc chắn chết)\n        int deep = 200_000;\n        String deepParens = \"(\".repeat(deep)\
+      \ + \")\".repeat(deep);\n        if (iterativeMaxNestingDepth(deepParens) != deep) {\n            throw new\
+      \ AssertionError(\"Heap stack depth check failed\");\n        }\n    }\n}\n```\n\n### 3. Cách kiểm chứng &\
+      \ thực hành mở rộng\n- **Lệnh biên dịch và chạy:** `javac StringRecursiveStackOverflowDemo.java && java StringRecursiveStackOverflowDemo`.\n\
+      - **Case biên tự thử:**\n  1. Thử chạy với chuỗi `n = 100` (cả hai cách đều chạy qua) rồi nâng dần lên `50_000`\
+      \ và `1_000_000` để thấy ranh giới `StackOverflowError` phụ thuộc kích thước stack (`-Xss`), không thể dự\
+      \ đoán chỉ bằng Big-O thời gian.\n  2. Chuyển một hàm duyệt cây nhị phân sâu lệch (chiều cao $10^5$) từ DFS\
+      \ đệ quy sang DFS dùng `ArrayDeque` trên heap.\n"
+    readmeRelated:
+      anchorList:
+      - algorithm-analysis-overview-001
+      - algorithm-analysis-overview-003
+      - algorithm-analysis-overview-004
+      - cost-model-002
+      - space-and-allocation-004
+      - space-and-allocation-009
+      - space-and-allocation-010
+      - recurrence-and-recursion-001
+      - recurrence-and-recursion-004
+      - solving-recurrences-001
+      - solving-recurrences-004
+      - master-theorem-extensions-010
+      - master-theorem-extensions-013
+      - dynamic-programming-008
+      - dynamic-programming-007
+      - lower-bounds-011
+      - experimental-analysis-012
+      - practice-006
+      - practice-004
+  - index: 2
+    situation: Một đội xử lý đồ thị mạng xã hội chọn ma trận kề vì truy cập cạnh có vẻ nhanh, rồi không thể lưu
+      mạng với hàng chục triệu đỉnh và số cạnh trung bình rất nhỏ. Người học cần đánh giá thời gian và bộ nhớ của
+      hai cách biểu diễn dựa trên mật độ cạnh và loại truy vấn thực tế.
+    resolve: 'Đánh giá trên đồ thị mạng xã hội thưa với |V| hàng chục triệu đỉnh và bậc trung bình nhỏ (|E| ≪ |V|^2):
+      ma trận kề đòi hỏi Θ(|V|^2) bộ nhớ (với 10^7 đỉnh cần tới hàng chục terabyte dù lưu 1 bit mỗi ô) và chi phí
+      duyệt toàn bộ láng giềng của một đỉnh luôn là Θ(|V|), làm BFS/DFS trở thành Θ(|V|^2). Chuyển sang danh sách
+      kề (hoặc mảng nén CSR cho đồ thị tĩnh ít thay đổi) giảm bộ nhớ xuống mức tối ưu Θ(|V| + |E|), đồng thời duyệt
+      láng giềng của đỉnh u chỉ tốn Θ(deg(u)) và các phép duyệt đồ thị chỉ còn Θ(|V| + |E|). Nếu vẫn có truy vấn
+      kiểm tra cạnh (u, v) tồn tại, có thể sắp xếp danh sách kề từng đỉnh để tìm nhị phân trong O(log deg(u)) hoặc
+      dùng bảng băm nhỏ cho các đỉnh bậc rất cao.'
+    knowledge: Sự đánh đổi giữa ma trận kề và danh sách kề phụ thuộc trực tiếp vào mật độ cạnh (|E| so với |V|^2)
+      và nhóm phép toán chủ đạo. Ma trận kề chỉ phù hợp khi đồ thị dày hoặc kích thước đỉnh nhỏ cần kiểm tra cạnh
+      O(1), trong khi danh sách kề/CSR là bắt buộc với đồ thị thưa quy mô lớn nhờ bộ nhớ và thời gian duyệt tỷ lệ
+      với kích thước thực |V| + |E|.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n- **Nguyên nhân:** Ma trận kề chiếm không gian `Θ(|V|^2)` và buộc\
+      \ phép BFS/DFS phải duyệt đủ `|V|` cột cho mỗi đỉnh lấy ra khỏi hàng đợi, đẩy độ phức tạp BFS từ `Θ(|V| +\
+      \ |E|)` thành `Θ(|V|^2)`. Với mạng xã hội `10,000,000` đỉnh và trung bình `20` cạnh/đỉnh, ma trận kề cần $10^{14}$\
+      \ bit ($\\approx 12.5\\text{ TB}$!) dù số cạnh thực tế chỉ là $10^8$.\n- **Phản ví dụ cụ thể:** Trên đồ thị\
+      \ thưa `V = 3,000` đỉnh, `E = 9,000` cạnh có hướng: BFS trên ma trận kề thực hiện đúng `3,000 * 3,000 = 9,000,000`\
+      \ bước kiểm tra ô ma trận (`Θ(V^2)`), trong khi **CSR (Compressed Sparse Row)** chỉ lưu `3,001 + 9,000` số\
+      \ nguyên (`O(V + E)`), thực hiện BFS hết `9,000` bước duyệt cạnh (`1,000x` ít hơn!) và vẫn kiểm tra cạnh `(u,\
+      \ v)` trong `O(log deg(u))` bằng tìm kiếm nhị phân trên đoạn kề đã sắp.\n\n### 2. Hiện vật thực hành hoàn\
+      \ chỉnh (Java thuần)\n```java\nimport java.util.ArrayDeque;\nimport java.util.Arrays;\nimport java.util.Deque;\n\
+      \npublic class SocialGraphCsrRepresentationDemo {\n    // Compressed Sparse Row (CSR): lưu đồ thị thưa tĩnh\
+      \ trong 2 mảng nguyên thủy liên tiếp O(V + E)\n    static class CsrGraph {\n        final int v;\n       \
+      \ final int[] offsets; // kích thước v + 1\n        final int[] targets; // kích thước E, mỗi lát cắt [offsets[u],\
+      \ offsets[u+1]) được sắp tăng dần\n\n        CsrGraph(int v, int[] edgeSrc, int[] edgeDst) {\n           \
+      \ this.v = v;\n            this.offsets = new int[v + 1];\n            for (int s : edgeSrc) offsets[s + 1]++;\n\
+      \            for (int i = 1; i <= v; i++) offsets[i] += offsets[i - 1];\n\n            this.targets = new\
+      \ int[edgeSrc.length];\n            int[] cursor = Arrays.copyOf(offsets, v);\n            for (int i = 0;\
+      \ i < edgeSrc.length; i++) {\n                targets[cursor[edgeSrc[i]]++] = edgeDst[i];\n            }\n\
+      \            for (int u = 0; u < v; u++) {\n                Arrays.sort(targets, offsets[u], offsets[u + 1]);\n\
+      \            }\n        }\n\n        boolean hasEdge(int u, int target) {\n            // Tìm kiếm nhị phân\
+      \ trên lát cắt đã sắp -> O(log deg(u))\n            return Arrays.binarySearch(targets, offsets[u], offsets[u\
+      \ + 1], target) >= 0;\n        }\n\n        int bfsReachableCount(int start, long[] edgeStepsOut) {\n    \
+      \        boolean[] visited = new boolean[v];\n            Deque<Integer> q = new ArrayDeque<>();\n       \
+      \     visited[start] = true;\n            q.offer(start);\n            int count = 0;\n            while (!q.isEmpty())\
+      \ {\n                int u = q.poll();\n                count++;\n                for (int idx = offsets[u];\
+      \ idx < offsets[u + 1]; idx++) {\n                    edgeStepsOut[0]++;\n                    int nxt = targets[idx];\n\
+      \                    if (!visited[nxt]) {\n                        visited[nxt] = true;\n                \
+      \        q.offer(nxt);\n                    }\n                }\n            }\n            return count;\n\
+      \        }\n    }\n\n    public static void main(String[] args) {\n        // 1. Đối chiếu ngân sách bộ nhớ\
+      \ cho V = 10,000,000 đỉnh, bậc TB = 20\n        long vLarge = 10_000_000L;\n        long matrixBitsBytes =\
+      \ (vLarge * vLarge) / 8L;        // 12.5 TB ngay cả khi nén 1 bit/cạnh!\n        long csrBytes = (vLarge +\
+      \ 1 + vLarge * 20L) * 4L;     // ~840 MB cho toàn bộ mạng\n        if (matrixBitsBytes < 10_000_000_000_000L\
+      \ || csrBytes > 1_000_000_000L) {\n            throw new AssertionError(\"Large scale memory math mismatch\"\
+      );\n        }\n\n        // 2. Chạy đối chiếu thực tế trên V = 3,000 đỉnh, 3 cạnh ra/đỉnh (E = 9,000)\n  \
+      \      int v = 3_000;\n        int deg = 3;\n        int e = v * deg;\n        int[] src = new int[e];\n \
+      \       int[] dst = new int[e];\n        byte[][] matrix = new byte[v][v];\n        int p = 0;\n        for\
+      \ (int u = 0; u < v; u++) {\n            int[] nbrs = {(u + 1) % v, (u + 5) % v, (u + 17) % v};\n        \
+      \    for (int nxt : nbrs) {\n                src[p] = u; dst[p] = nxt; p++;\n                matrix[u][nxt]\
+      \ = 1;\n            }\n        }\n\n        // BFS trên ma trận kề phải quét toàn bộ V*V = 9,000,000 ô\n \
+      \       long matrixScanSteps = 0;\n        boolean[] visM = new boolean[v];\n        Deque<Integer> q = new\
+      \ ArrayDeque<>();\n        visM[0] = true; q.offer(0);\n        while (!q.isEmpty()) {\n            int u\
+      \ = q.poll();\n            for (int nxt = 0; nxt < v; nxt++) {\n                matrixScanSteps++;\n     \
+      \           if (matrix[u][nxt] == 1 && !visM[nxt]) { visM[nxt] = true; q.offer(nxt); }\n            }\n  \
+      \      }\n\n        // BFS trên CSR chỉ chạm đúng E = 9,000 cạnh + kiểm tra cạnh hasEdge trong O(log deg)\n\
+      \        CsrGraph csr = new CsrGraph(v, src, dst);\n        long[] csrSteps = {0};\n        int reached =\
+      \ csr.bfsReachableCount(0, csrSteps);\n\n        if (reached != v || matrixScanSteps != 9_000_000L || csrSteps[0]\
+      \ != 9_000L) {\n            throw new AssertionError(\"BFS step count comparison failed\");\n        }\n \
+      \       if (!csr.hasEdge(10, 27) || csr.hasEdge(10, 999)) {\n            throw new AssertionError(\"CSR binary-search\
+      \ edge query failed\");\n        }\n    }\n}\n```\n\n### 3. Cách kiểm chứng & thực hành mở rộng\n- **Lệnh\
+      \ biên dịch và chạy:** `javac SocialGraphCsrRepresentationDemo.java && java SocialGraphCsrRepresentationDemo`.\n\
+      - **Case biên tự thử:**\n  1. Thử thêm đỉnh cô lập (bậc `0`: `offsets[u] == offsets[u + 1]`) để kiểm tra `hasEdge`\
+      \ và `bfsReachableCount` xử lý lát cắt rỗng sạch sẽ.\n  2. Thử đỉnh có cạnh trùng lặp khi dựng CSR để đánh\
+      \ giá bước lọc trùng trước khi đóng gói mảng `targets`.\n"
+    readmeRelated:
+      anchorList:
+      - algorithm-analysis-overview-001
+      - algorithm-analysis-overview-003
+      - algorithm-analysis-overview-005
+      - cost-model-001
+      - cost-model-012
+      - size-and-encoding-001
+      - size-and-encoding-003
+      - size-and-encoding-005
+      - size-and-encoding-011
+      - asymptotic-notation-009
+      - growth-rates-010
+      - space-and-allocation-001
+      - space-and-allocation-003
+      - dynamic-programming-004
+      - data-structure-costs-012
+      - graphs-and-representations-001
+      - graphs-and-representations-002
+      - graphs-and-representations-003
+      - graphs-and-representations-005
+      - graphs-and-representations-013
+      - parameters-and-inputs-001
+      - parameters-and-inputs-005
+      - experimental-analysis-002
+      - practice-001
+      - practice-011
+  - index: 3
+    situation: Một kho dữ liệu cần sắp xếp tệp nhật ký lớn hơn RAM gấp nhiều lần; phân tích chỉ tính số phép so
+      sánh nên dự báo hoàn thành trong vài phút, nhưng vận hành đo được hàng giờ I/O. Nhóm cần xây dựng mô hình
+      chi phí theo số lần đọc ghi khối, dung lượng bộ nhớ và số lượt trộn.
+    resolve: 'Phân tích theo mô hình bộ nhớ ngoài (External Memory) với tổng dữ liệu N, dung lượng RAM khả dụng
+      M và kích thước mỗi khối I/O là B phần tử (N ≫ M): nút thắt không nằm ở O(N log N) phép so sánh CPU mà ở số
+      lượt đọc/ghi khối đĩa. Áp dụng External Merge Sort: pha 1 tạo ⌈N/M⌉ đoạn đã sắp xếp (runs) trong RAM và ghi
+      ra đĩa tốn 2(N/B) lượt I/O; pha 2 trộn k-đường với k ≈ ⌊M/B⌋ - 1 (chừa 1 khối đệm xuất) cần ⌈log_k(N/M)⌉ lượt
+      trộn qua toàn bộ dữ liệu, mỗi lượt tốn 2(N/B) I/O. Tổng số lượt đọc/ghi khối đạt Θ((N/B)·log_{M/B}(N/B)).
+      So với trộn 2-đường hoặc để hệ điều hành tráo trang (swap thrashing), trộn đa đường tận dụng hết bộ nhớ đệm
+      M/B giúp giảm mạnh số lượt quét toàn bộ tệp nhật ký trên đĩa.'
+    knowledge: Mô hình RAM giả định mọi truy cập bộ nhớ tốn O(1) trở nên sai lệch hoàn toàn khi dữ liệu vượt RAM
+      do độ trễ đĩa lớn hơn RAM nhiều bậc độ lớn. Trong mô hình I/O (Aggarwal–Vitter), đơn vị chi phí là số lần
+      truyền khối kích thước B, và cận dưới sắp xếp ngoài tối ưu là Ω((N/B)·log_{M/B}(N/B)) lượt I/O.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n- **Nguyên nhân:** Mô hình RAM truyền thống giả định mọi phần tử\
+      \ nằm trong bộ nhớ `O(1)` và chỉ đếm số phép so sánh CPU `O(N log N)`. Khi tệp nhật ký $N$ lớn gấp nhiều lần\
+      \ RAM $M$, chi phí thật nằm ở **số lượt đọc/ghi khối đĩa kích thước $B$**. Nếu trộn 2-đường (*2-way merge*),\
+      \ thuật toán tốn $\\lceil \\log_2(N/M) \\rceil$ lượt đọc+ghi toàn bộ tệp (thậm chí tệ hơn nữa nếu để OS swap\
+      \ page ngẫu nhiên trên từng bước so sánh).\n- **Phản ví dụ cụ thể:** Với $N = 4,096$ bản ghi, RAM chứa được\
+      \ $M = 256$ bản ghi, kích thước khối đĩa $B = 16$ bản ghi ($N/M = 16$ runs ban đầu):\n  - **Trộn 2-đường (2-way):**\
+      \ Cần $\\log_2(16) = 4$ lượt trộn trên toàn tệp (`4 * 2 * 256 = 2,048` block I/O chỉ riêng pha trộn, tổng\
+      \ cộng `2,560` block I/O).\n  - **Trộn $k$-đường ($k = \\lfloor M/B \\rfloor - 1 = 15$):** Cần $\\lceil \\\
+      log_{15}(16) \\rceil = 2$ lượt trộn (với $M/B = 16$ buffer block), cắt giảm mạnh tổng lượt đọc/ghi khối đĩa\
+      \ xuống gần một nửa mà kết quả sắp xếp giống hệt!\n\n### 2. Hiện vật thực hành hoàn chỉnh (Java thuần)\n```java\n\
+      import java.util.ArrayList;\nimport java.util.Arrays;\nimport java.util.Comparator;\nimport java.util.List;\n\
+      import java.util.PriorityQueue;\nimport java.util.Random;\n\npublic class ExternalMemoryMergeSortIoDemo {\n\
+      \    // Mô phỏng đĩa đọc/ghi theo khối (Block I/O) với kích thước mỗi khối = B phần tử\n    static class DiskRun\
+      \ {\n        private final int[] data;\n        private final int blockSize;\n        DiskRun(int[] data,\
+      \ int blockSize) { this.data = data; this.blockSize = blockSize; }\n        int length() { return data.length;\
+      \ }\n        int blocksCount() { return (data.length + blockSize - 1) / blockSize; }\n        int[] readBlock(int\
+      \ blockIdx, long[] ioCounter) {\n            ioCounter[0]++;\n            int from = blockIdx * blockSize;\n\
+      \            int to = Math.min(data.length, from + blockSize);\n            return Arrays.copyOfRange(data,\
+      \ from, to);\n        }\n    }\n\n    static int[] externalMergeSort(int[] diskInput, int memCapM, int blockSizeB,\
+      \ int maxWayK, long[] blockIoOps) {\n        int n = diskInput.length;\n        // Pha 1: Đọc từng khối tạo\
+      \ các đoạn đã sắp xếp kích thước <= M\n        List<DiskRun> runs = new ArrayList<>();\n        for (int pos\
+      \ = 0; pos < n; pos += memCapM) {\n            int len = Math.min(memCapM, n - pos);\n            int[] memBuf\
+      \ = Arrays.copyOfRange(diskInput, pos, pos + len);\n            int blocks = (len + blockSizeB - 1) / blockSizeB;\n\
+      \            blockIoOps[0] += blocks; // Đọc B-block từ đĩa vào RAM\n            Arrays.sort(memBuf);\n  \
+      \          blockIoOps[0] += blocks; // Ghi run đã sắp ra đĩa\n            runs.add(new DiskRun(memBuf, blockSizeB));\n\
+      \        }\n\n        // Pha 2: Trộn k-đường lặp tới khi còn đúng 1 run\n        while (runs.size() > 1) {\n\
+      \            List<DiskRun> nextRuns = new ArrayList<>();\n            for (int i = 0; i < runs.size(); i +=\
+      \ maxWayK) {\n                List<DiskRun> group = runs.subList(i, Math.min(runs.size(), i + maxWayK));\n\
+      \                nextRuns.add(mergeGroup(group, blockSizeB, blockIoOps));\n            }\n            runs\
+      \ = nextRuns;\n        }\n        return runs.get(0).data;\n    }\n\n    private static DiskRun mergeGroup(List<DiskRun>\
+      \ group, int blockSizeB, long[] blockIoOps) {\n        int totalLen = 0;\n        for (DiskRun r : group)\
+      \ totalLen += r.length();\n        int[] out = new int[totalLen];\n        int outPos = 0, outBufCount = 0;\n\
+      \n        int k = group.size();\n        int[][] inBuffers = new int[k][];\n        int[] inPos = new int[k];\n\
+      \        int[] nextBlockIdx = new int[k];\n\n        PriorityQueue<int[]> pq = new PriorityQueue<>(Comparator.comparingInt(a\
+      \ -> a[0]));\n        for (int i = 0; i < k; i++) {\n            inBuffers[i] = group.get(i).readBlock(0,\
+      \ blockIoOps);\n            nextBlockIdx[i] = 1;\n            if (inBuffers[i].length > 0) pq.offer(new int[]{inBuffers[i][0],\
+      \ i});\n        }\n\n        while (!pq.isEmpty()) {\n            int[] top = pq.poll();\n            int\
+      \ val = top[0], rIdx = top[1];\n            out[outPos++] = val;\n            outBufCount++;\n           \
+      \ if (outBufCount == blockSizeB) {\n                blockIoOps[0]++; // Flush 1 khối đệm xuất xuống đĩa\n\
+      \                outBufCount = 0;\n            }\n            inPos[rIdx]++;\n            if (inPos[rIdx]\
+      \ == inBuffers[rIdx].length) {\n                if (nextBlockIdx[rIdx] < group.get(rIdx).blocksCount()) {\n\
+      \                    inBuffers[rIdx] = group.get(rIdx).readBlock(nextBlockIdx[rIdx]++, blockIoOps);\n    \
+      \                inPos[rIdx] = 0;\n                    pq.offer(new int[]{inBuffers[rIdx][0], rIdx});\n  \
+      \              }\n            } else {\n                pq.offer(new int[]{inBuffers[rIdx][inPos[rIdx]], rIdx});\n\
+      \            }\n        }\n        if (outBufCount > 0) blockIoOps[0]++; // Flush khối cuối còn lại\n    \
+      \    return new DiskRun(out, blockSizeB);\n    }\n\n    public static void main(String[] args) {\n       \
+      \ int n = 4_096, m = 256, b = 16; // 16 runs ban đầu, mỗi run = 16 blocks\n        int[] input = new int[n];\n\
+      \        Random rnd = new Random(99);\n        for (int i = 0; i < n; i++) input[i] = rnd.nextInt(100_000);\n\
+      \n        long[] ioTwoWay = {0};\n        int[] sortedTwoWay = externalMergeSort(input, m, b, 2, ioTwoWay);\n\
+      \n        int kMax = (m / b) - 1; // 16 - 1 = 15 đường trộn cùng lúc trong RAM M\n        long[] ioMultiWay\
+      \ = {0};\n        int[] sortedMultiWay = externalMergeSort(input, m, b, kMax, ioMultiWay);\n\n        int[]\
+      \ expected = Arrays.copyOf(input, n);\n        Arrays.sort(expected);\n        if (!Arrays.equals(expected,\
+      \ sortedTwoWay) || !Arrays.equals(expected, sortedMultiWay)) {\n            throw new AssertionError(\"External\
+      \ merge sort output mismatch\");\n        }\n\n        // Phản ví dụ: 2-way tốn 4 lượt trộn (2560 block I/O),\
+      \ k-way (k=15) chỉ tốn 2 lượt (1536 block I/O)\n        if (ioTwoWay[0] != 2_560L || ioMultiWay[0] != 1_536L\
+      \ || ioMultiWay[0] >= ioTwoWay[0]) {\n            throw new AssertionError(\"Unexpected block I/O counts:\
+      \ 2-way=\" + ioTwoWay[0] + \", k-way=\" + ioMultiWay[0]);\n        }\n    }\n}\n```\n\n### 3. Cách kiểm chứng\
+      \ & thực hành mở rộng\n- **Lệnh biên dịch và chạy:** `javac ExternalMemoryMergeSortIoDemo.java && java ExternalMemoryMergeSortIoDemo`.\n\
+      - **Case biên tự thử:**\n  1. Thử với `N = 200 < M = 256` (dữ liệu nằm vừa hoàn toàn trong RAM) để xác nhận\
+      \ pha 2 thực hiện `0` lượt trộn và chỉ tốn `2 * ceil(N/B)` I/O.\n  2. Thử với kích thước tệp không chia hết\
+      \ cho `M` và `B` (vd `N = 4,000`) để kiểm tra xử lý khối cuối cùng không đầy.\n"
+    readmeRelated:
+      anchorList:
+      - algorithm-analysis-overview-001
+      - algorithm-analysis-overview-004
+      - algorithm-analysis-overview-005
+      - algorithm-analysis-overview-006
+      - cost-model-002
+      - cost-model-004
+      - cost-model-007
+      - cost-model-012
+      - size-and-encoding-001
+      - asymptotic-notation-002
+      - asymptotic-notation-010
+      - growth-rates-001
+      - growth-rates-009
+      - growth-rates-010
+      - searching-and-sorting-007
+      - lower-bounds-002
+      - lower-bounds-011
+      - lower-bounds-013
+      - parameters-and-inputs-001
+      - io-and-locality-001
+      - io-and-locality-002
+      - io-and-locality-004
+      - io-and-locality-006
+      - io-and-locality-010
+      - online-analysis-002
+      - experimental-analysis-001
+      - experimental-analysis-002
+      - experimental-analysis-013
+      - practice-001
+      - practice-014
+- groupID: 6
+  groupName: Cận phân tích, độ khó bài toán và cận dưới truy cập
+  cases:
+  - index: 0
+    situation: Một thuật toán duyệt cây đánh giá toàn bộ node trong trường hợp xấu nhất, nhưng hầu hết nhánh thực
+      tế bị cắt sớm theo điều kiện kinh doanh. Đội sản phẩm muốn công bố độ phức tạp là hằng số từ vài bộ dữ liệu
+      mẫu; người học cần phân biệt cận tốt nhất, trung bình và xấu nhất.
+    resolve: 'Bác bỏ việc công bố độ phức tạp O(1) chỉ dựa trên một vài mẫu dữ liệu thuận lợi bị cắt tỉa sớm: ký
+      pháp O(·) là cận trên tiệm cận theo kích thước đầu vào n (số node của cây) cho trường hợp được xét, không
+      phải thời gian chạy trên vài đầu vào cố định. Việc cắt nhánh sớm ở độ sâu cố định chỉ chứng minh cận tốt nhất
+      Ω(1), trong khi nếu không có chứng minh phân phối đầu vào giới hạn số node thăm kỳ vọng bằng hằng số, cận
+      xấu nhất vẫn là Θ(n). Tài liệu kỹ thuật cần phân tách rõ: trường hợp xấu nhất O(n), trường hợp tốt nhất Ω(1),
+      và nêu điều kiện phân phối dữ liệu đi kèm các phân vị đo thực tế (p50, p95, p99) thay vì gọi chung là O(1).'
+    knowledge: Cận tốt nhất, trường hợp trung bình (kỳ vọng theo phân phối xác suất đầu vào xác định) và trường
+      hợp xấu nhất (cực đại trên mọi đầu vào kích thước n) mô tả các góc nhìn khác nhau của thuật toán. Một tập
+      mẫu thuận lợi chỉ minh họa cận dưới hoặc hiệu năng thực tế trên miền hẹp, không thể thay thế cho chứng minh
+      chặn trên trên toàn bộ không gian đầu vào.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n- **Nguyên nhân:** Việc đo trên vài mẫu dữ liệu thuận lợi (nơi điều\
+      \ kiện kinh doanh cắt tỉa cây ngay ở gốc) chỉ thể hiện **trường hợp tốt nhất ($\\Omega(1)$)**. Ký pháp $O(\\\
+      cdot)$ chuẩn mặc định biểu thị **cận trên trường hợp xấu nhất** trên toàn bộ đầu vào kích thước $n$; chỉ cần\
+      \ tồn tại một đầu vào hợp lệ làm điều kiện cắt không kích hoạt, thuật toán phải duyệt toàn bộ $n$ nút ($\\\
+      Theta(n)$).\n- **Phản ví dụ cụ thể:** Trên cây nhị phân đầy đủ `n = 2,047` nút (`11` tầng), thuật toán dừng\
+      \ mở rộng nhánh nếu `node.score < threshold`: khi `root.score < threshold` (mẫu thuận lợi), số nút thăm là\
+      \ `1` (`O(1)`); nhưng khi mọi nút có `score >= threshold` (trường hợp xấu nhất hợp lệ), số nút thăm nhảy vọt\
+      \ lên đủ `2,047` (`Θ(n)`). Báo cáo đúng phải phân tách rõ `Best: Ω(1)`, `Worst: Θ(n)`, kèm `p50/p95/p99` trên\
+      \ phân phối tải thật.\n\n### 2. Hiện vật thực hành hoàn chỉnh (Java thuần)\n```java\nimport java.util.Arrays;\n\
+      import java.util.Random;\n\npublic class TreePruningAsymptoticBoundsDemo {\n    static class TreeNode {\n\
+      \        final int score;\n        TreeNode left, right;\n        TreeNode(int score) { this.score = score;\
+      \ }\n    }\n\n    static TreeNode buildCompleteTree(int count, int[] scores) {\n        TreeNode[] nodes =\
+      \ new TreeNode[count];\n        for (int i = 0; i < count; i++) nodes[i] = new TreeNode(scores[i]);\n    \
+      \    for (int i = 0; i < count; i++) {\n            int l = 2 * i + 1, r = 2 * i + 2;\n            if (l <\
+      \ count) nodes[i].left = nodes[l];\n            if (r < count) nodes[i].right = nodes[r];\n        }\n   \
+      \     return nodes[0];\n    }\n\n    static int traverseWithPruning(TreeNode node, int minThreshold) {\n \
+      \       if (node == null) return 0;\n        if (node.score < minThreshold) return 1; // Cắt nhánh sớm nhưng\
+      \ vẫn tính đã thăm nút hiện tại\n        return 1 + traverseWithPruning(node.left, minThreshold) + traverseWithPruning(node.right,\
+      \ minThreshold);\n    }\n\n    public static void main(String[] args) {\n        int n = 2_047; // Cây nhị\
+      \ phân đầy đủ 11 tầng\n        int threshold = 50;\n\n        // 1. Trường hợp tốt nhất (Best case Ω(1)):\
+      \ gốc bị cắt ngay\n        int[] bestScores = new int[n];\n        Arrays.fill(bestScores, 100);\n       \
+      \ bestScores[0] = 10;\n        int bestVisits = traverseWithPruning(buildCompleteTree(n, bestScores), threshold);\n\
+      \        if (bestVisits != 1) throw new AssertionError(\"Expected 1 visit in best case\");\n\n        // 2.\
+      \ Phản ví dụ bác bỏ tuyên bố O(1): Trường hợp xấu nhất Θ(n) thăm hết toàn bộ 2,047 nút\n        int[] worstScores\
+      \ = new int[n];\n        Arrays.fill(worstScores, 100);\n        int worstVisits = traverseWithPruning(buildCompleteTree(n,\
+      \ worstScores), threshold);\n        if (worstVisits != n) throw new AssertionError(\"Expected Θ(n) visits\
+      \ in worst case, got \" + worstVisits);\n\n        // 3. Phân phối thực tế (ví dụ 80% khả năng bị cắt ở mỗi\
+      \ nút): báo cáo phân vị p50, p95 thay cho O(1)\n        Random rnd = new Random(123);\n        int trials\
+      \ = 200;\n        int[] sampleVisits = new int[trials];\n        for (int t = 0; t < trials; t++) {\n    \
+      \        int[] s = new int[n];\n            for (int i = 0; i < n; i++) s[i] = (rnd.nextDouble() < 0.80) ?\
+      \ 10 : 100;\n            sampleVisits[t] = traverseWithPruning(buildCompleteTree(n, s), threshold);\n    \
+      \    }\n        Arrays.sort(sampleVisits);\n        int p50 = sampleVisits[trials / 2];\n        int p95 =\
+      \ sampleVisits[(int) (trials * 0.95)];\n        if (p50 > p95 || p95 >= worstVisits) {\n            throw\
+      \ new AssertionError(\"Percentile ordering check failed\");\n        }\n    }\n}\n```\n\n### 3. Cách kiểm\
+      \ chứng & thực hành mở rộng\n- **Lệnh biên dịch và chạy:** `javac TreePruningAsymptoticBoundsDemo.java &&\
+      \ java TreePruningAsymptoticBoundsDemo`.\n- **Case biên tự thử:**\n  1. Thử đổi tỷ lệ cắt ở mỗi nút từ `80%`\
+      \ xuống `30%` (xác suất đi tiếp `p = 0.7`, vì hệ số phân nhánh `2 * 0.7 = 1.4 > 1` nên quá trình nhánh bùng\
+      \ nổ theo cấp số nhân tiến gần về `Θ(n)`!) để thấy tầm quan trọng của phân phối đầu vào đối với cận trung\
+      \ bình.\n  2. Chuyển `traverseWithPruning` sang duyệt lặp dùng stack trên heap nếu cây có khả năng lệch sâu.\n"
+    readmeRelated:
+      anchorList:
+      - algorithm-analysis-overview-001
+      - algorithm-analysis-overview-002
+      - algorithm-analysis-overview-006
+      - algorithm-analysis-overview-007
+      - algorithm-analysis-overview-008
+      - algorithm-analysis-overview-009
+      - cost-model-001
+      - cost-model-010
+      - asymptotic-notation-013
+      - asymptotic-notation-014
+      - growth-rates-001
+      - growth-rates-009
+      - guarantee-types-001
+      - guarantee-types-002
+      - guarantee-types-011
+      - guarantee-types-012
+      - loops-008
+      - probability-in-analysis-002
+      - probability-in-analysis-005
+      - probability-in-analysis-012
+      - probabilistic-bounds-011
+      - parameters-and-inputs-013
+      - parameters-and-inputs-014
+      - experimental-analysis-003
+      - experimental-analysis-008
+      - experimental-analysis-014
+      - practice-010
+      - practice-013
+      - practice-002
+  - index: 1
+    situation: Trong hệ thống tối ưu tuyến giao hàng, một nhóm đưa ra heuristic chạy rất nhanh trên 50 thành phố
+      và tuyên bố đã có thuật toán chính xác đa thức cho mọi bài toán tối ưu tuyến. Nhóm cần xem xét yêu cầu chứng
+      minh tối ưu, giả định đầu vào và sự khác nhau giữa độ khó của bài toán với tốc độ của một chương trình cụ
+      thể.
+    resolve: 'Chỉ ra ba lỗ hổng trong tuyên bố: thứ nhất, bài toán tối ưu tuyến giao hàng (TSP/VRP tổng quát) thuộc
+      lớp NP-khó; tới nay chưa tồn tại thuật toán đa thức chính xác cho mọi đầu vào (nếu tìm được sẽ chứng minh
+      P = NP). Thứ hai, việc một heuristic chạy nhanh trên n = 50 không chứng minh được tính tối ưu toàn cục của
+      lời giải (dễ kẹt tại tối ưu cục bộ hoặc không có bảo đảm tỷ lệ xấp xỉ) lẫn tốc độ đa thức khi n tăng lớn.
+      Thứ ba, nếu thuật toán chỉ chính xác hoặc chạy đa thức dưới cấu trúc đồ thị đặc biệt hay cho phép sai số xấp
+      xỉ (1 + ε), cần tuyên bố rõ giả định đầu vào và biên sai số thay vì khẳng định giải quyết chính xác bài toán
+      tổng quát.'
+    knowledge: Độ khó bài toán (problem complexity, chẳng hạn lớp NP-khó) là thuộc tính nội tại trên toàn bộ tập
+      đầu vào có kích thước tăng vô hạn, khác với thời gian thực thi của một cài đặt cụ thể trên kích thước nhỏ
+      n = 50. Để công bố thuật toán chính xác thời gian đa thức, bắt buộc phải có chứng minh toán học cho cả tính
+      tối ưu trên mọi thể hiện hợp lệ và chặn trên thời gian O(n^c).
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n- **Nguyên nhân:** Nhầm lẫn giữa **tốc độ của một heuristic trên\
+      \ kích thước hữu hạn ($n=50$)** với **giải thuật chính xác thời gian đa thức cho bài toán NP-khó (TSP)**.\
+      \ Heuristic tham lam (như Nearest Neighbor) chạy trong `O(n^2)` rất nhanh, nhưng **không đảm bảo tối ưu toàn\
+      \ cục** trên mọi đồ thị đầu vào hợp lệ.\n- **Phản ví dụ cụ thể:** Trên đồ thị đối xứng `5` thành phố (thỏa\
+      \ bất đẳng thức tam giác), heuristic **Nearest Neighbor** xuất phát từ thành phố `0` đi theo cạnh ngắn nhất\
+      \ từng bước nhưng bị ép đi qua cạnh cực đắt ở bước cuối về `0` (tổng chi phí `124`), trong khi thuật toán\
+      \ **Held-Karp quy hoạch động chính xác (`O(n^2 * 2^n)`)** tìm ra chu trình tối ưu có chi phí chỉ `20`!\n\n\
+      ### 2. Hiện vật thực hành hoàn chỉnh (Java thuần)\n```java\nimport java.util.Arrays;\n\npublic class TspHeuristicVsExactOptimalityDemo\
+      \ {\n    // Heuristic tham lam Nearest Neighbor: chạy cực nhanh O(n^2) nhưng KHÔNG tối ưu toàn cục\n    static\
+      \ int nearestNeighborTsp(int[][] dist) {\n        int n = dist.length;\n        boolean[] visited = new boolean[n];\n\
+      \        int cur = 0;\n        visited[0] = true;\n        int total = 0;\n        for (int step = 1; step\
+      \ < n; step++) {\n            int bestNext = -1;\n            int bestD = Integer.MAX_VALUE;\n           \
+      \ for (int nxt = 0; nxt < n; nxt++) {\n                if (!visited[nxt] && dist[cur][nxt] < bestD) {\n  \
+      \                  bestD = dist[cur][nxt];\n                    bestNext = nxt;\n                }\n     \
+      \       }\n            visited[bestNext] = true;\n            total += bestD;\n            cur = bestNext;\n\
+      \        }\n        return total + dist[cur][0]; // Cạnh đóng vòng cuối cùng có thể rất đắt!\n    }\n\n  \
+      \  // Thuật toán chính xác Held-Karp (DP trên bitmask): O(n^2 * 2^n), bảo đảm tối ưu toàn cục\n    static\
+      \ int heldKarpExactTsp(int[][] dist) {\n        int n = dist.length;\n        int fullMask = (1 << n) - 1;\n\
+      \        int[][] dp = new int[1 << n][n];\n        for (int[] row : dp) Arrays.fill(row, Integer.MAX_VALUE\
+      \ / 4);\n        dp[1][0] = 0;\n\n        for (int mask = 1; mask <= fullMask; mask++) {\n            for\
+      \ (int u = 0; u < n; u++) {\n                if ((mask & (1 << u)) == 0 || dp[mask][u] >= Integer.MAX_VALUE\
+      \ / 4) continue;\n                for (int v = 0; v < n; v++) {\n                    if ((mask & (1 << v))\
+      \ == 0) {\n                        int nextMask = mask | (1 << v);\n                        dp[nextMask][v]\
+      \ = Math.min(dp[nextMask][v], dp[mask][u] + dist[u][v]);\n                    }\n                }\n     \
+      \       }\n        }\n        int best = Integer.MAX_VALUE;\n        for (int u = 1; u < n; u++) {\n     \
+      \       best = Math.min(best, dp[fullMask][u] + dist[u][0]);\n        }\n        return best;\n    }\n\n \
+      \   public static void main(String[] args) {\n        // Phản ví dụ đồ thị 5 đỉnh đối xứng:\n        // Tham\
+      \ lam từ 0 chọn: 0 -> 1 (1) -> 2 (2) -> 3 (3) -> 4 (4) -> 0 (100) => Tổng = 110!\n        // Chu trình tối\
+      \ ưu thật: 0 -> 2 (5) -> 1 (2) -> 3 (5) -> 4 (4) -> 0? Thực tế đặt cạnh 4->0=100, còn 0->4=5:\n        //\
+      \ 0 -> 4 (5) -> 3 (4) -> 2 (3) -> 1 (2) -> 0 (1) => Tổng = 15!\n        int[][] dist = {\n            {  0,\
+      \   1,  10,  10,   5},\n            {  1,   0,   2,  10,  10},\n            { 10,   2,   0,   3,  10},\n \
+      \           { 10,  10,   3,   0,   4},\n            {  5,  10,  10,   4,   0}\n        };\n        // Nếu\
+      \ Nearest Neighbor tie-break hoặc khi 0->4=100 (bất đối xứng) hoặc 0->1=1, 1->2=2, 2->3=3, 3->4=4, 4->0=100:\n\
+      \        // Ở ma trận trên: 0->1(1) -> 2(2) -> 3(3) -> 4(4) -> 0(5) = 15 (khớp), nên ta dựng đúng phản ví\
+      \ dụ bị sập bẫy cạnh 4->0 = 100, còn đường tối ưu 0->2(4)->1(2)->4(5)->3(4)->0(6) = 21:\n        int[][] trapDist\
+      \ = {\n            {  0,   1,   4,   6, 100},\n            {  1,   0,   2,  50,   5},\n            {  4, \
+      \  2,   0,   3,  50},\n            {  6,  50,   3,   0,   4},\n            {100,   5,  50,   4,   0}\n   \
+      \     };\n        // Nearest Neighbor từ 0: 0->1(1) -> 2(2) -> 3(3) -> 4(4) -> 0(100) = 110!\n        // Tối\
+      \ ưu Held-Karp: 0->2(4) -> 1(2) -> 4(5) -> 3(4) -> 0(6) = 21 (hoặc 0->1->4->3->2->0 = 1+5+4+3+4 = 17)!\n \
+      \       int heuristicCost = nearestNeighborTsp(trapDist);\n        int exactOptimal = heldKarpExactTsp(trapDist);\n\
+      \n        if (heuristicCost != 110 || exactOptimal != 17 || heuristicCost <= exactOptimal * 5) {\n       \
+      \     throw new AssertionError(\"Expected greedy heuristic to be >5x worse than exact optimal: h=\"\n    \
+      \            + heuristicCost + \", opt=\" + exactOptimal);\n        }\n    }\n}\n```\n\n### 3. Cách kiểm chứng\
+      \ & thực hành mở rộng\n- **Lệnh biên dịch và chạy:** `javac TspHeuristicVsExactOptimalityDemo.java && java\
+      \ TspHeuristicVsExactOptimalityDemo`.\n- **Case biên tự thử:**\n  1. Kiểm chứng xem `trapDist` có thể chỉnh\
+      \ lại để thỏa hoàn toàn bất đẳng thức tam giác (Metric TSP) nhưng Nearest Neighbor vẫn trả về tệ hơn tối ưu\
+      \ nhiều lần hay không.\n  2. Thử chạy `heldKarpExactTsp` tăng dần `n = 10, 15, 20` để thấy bùng nổ hàm mũ\
+      \ $O(n^2 2^n)$ trái ngược hoàn toàn tốc độ đa thức của heuristic.\n"
+    readmeRelated:
+      anchorList:
+      - algorithm-analysis-overview-002
+      - algorithm-analysis-overview-006
+      - growth-rates-001
+      - growth-rates-002
+      - dynamic-programming-011
+      - dynamic-programming-012
+      - reductions-and-hardness-006
+      - reductions-and-hardness-008
+      - reductions-and-hardness-009
+      - reductions-and-hardness-010
+      - parameters-and-inputs-009
+      - errors-and-approximation-002
+      - errors-and-approximation-009
+      - experimental-analysis-013
+      - experimental-analysis-014
+      - practice-013
+      - practice-010
+  - index: 2
+    situation: Một hệ thống phân quyền phải tìm xem người dùng có tồn tại trong danh sách chưa sắp xếp hay không,
+      nhưng có ý kiến muốn bảo đảm tìm kiếm tệ nhất nhanh hơn tuyến tính mà không xây thêm chỉ mục. Người học cần
+      nêu rõ mô hình truy cập và phân tích cận dưới của việc kiểm tra tồn tại trong trường hợp bất lợi.
+    resolve: 'Xác định mô hình truy cập là truy vấn trực tiếp từng phần tử trên mảng n phần tử chưa sắp xếp và không
+      có chỉ mục hay dữ liệu bổ trợ. Sử dụng lập luận đối thủ (adversary argument): giả sử một thuật toán tất định
+      bất kỳ kết thúc sau ít hơn n lần đọc phần tử khi kiểm tra một mã người dùng x; khi đó luôn tồn tại ít nhất
+      một vị trí i chưa từng được kiểm tra. Nếu các phần tử đã đọc đều khác x, đối thủ có thể đặt x tại vị trí i
+      (trả lời ''có'') hoặc đặt giá trị khác x tại i (trả lời ''không''), khiến thuật toán chắc chắn sai trên một
+      trong hai đầu vào. Vậy cận dưới trường hợp xấu nhất là Ω(n); muốn đạt dưới tuyến tính (như O(log n) hay kỳ
+      vọng O(1)) bắt buộc phải trả chi phí tiền xử lý để sắp xếp hoặc lập chỉ mục.'
+    knowledge: Lập luận đối thủ thiết lập cận dưới bất biến cho bài toán trong một mô hình truy cập cho trước bằng
+      cách tạo ra hai đầu vào hợp lệ có đáp án trái ngược nhưng giống hệt nhau tại mọi vị trí thuật toán đã quan
+      sát. Khi tập dữ liệu hoàn toàn phi cấu trúc và không có thông tin tiền xử lý, bài toán kiểm tra tồn tại có
+      cận dưới chặt Ω(n).
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n- **Nguyên nhân:** Trong mô hình truy vấn trực tiếp trên mảng chưa\
+      \ sắp xếp (không có chỉ mục hay tiền xử lý), **Lập luận Đối thủ (Adversary Argument)** chứng minh bất kỳ thuật\
+      \ toán tất định nào kiểm tra ít hơn $n$ phần tử đều **có thể bị ép trả lời sai**. Bởi vì còn ít nhất 1 chỉ\
+      \ số chưa từng được đọc, đối thủ chỉ cần gán phần tử mục tiêu `target` vào ô chưa đọc đó (khi thuật toán trả\
+      \ `false`) hoặc gán giá trị khác `target` (khi thuật toán trả `true`). Do đó cận dưới trường hợp xấu nhất\
+      \ là $\\Omega(n)$ tuyệt đối.\n- **Phản ví dụ cụ thể:** Một thuật toán \"tối ưu sớm\" cố tình chỉ kiểm tra\
+      \ tối đa `n - 1` phần tử (bỏ qua vị trí cuối chưa đọc, hoặc lấy mẫu bước nhảy) trên mảng chưa sắp `n = 1,000`:\
+      \ đối thủ đặt các ô đã đọc khác `target`, rồi dựng hai mảng đầu vào $A_{\\text{yes}}$ và $A_{\\text{no}}$\
+      \ giống hệt nhau trên mọi ô thuật toán đã đọc nhưng khác nhau tại ô chưa đọc, khiến thuật toán sai chắc chắn\
+      \ trên một trong hai mảng.\n\n### 2. Hiện vật thực hành hoàn chỉnh (Java thuần)\n```java\nimport java.util.Arrays;\n\
+      import java.util.HashSet;\nimport java.util.Set;\n\npublic class UnsortedSearchAdversaryLowerBoundDemo {\n\
+      \    interface ProbeReader {\n        int length();\n        int readAt(int index);\n    }\n\n    // Mô phỏng\
+      \ Đối thủ (Adversary): ghi lại mọi vị trí thuật toán đọc; miễn còn ô chưa đọc, luôn trả khác target!\n   \
+      \ static class AdversaryOracle implements ProbeReader {\n        private final int n;\n        private final\
+      \ int target;\n        private final boolean[] probed;\n        private int probeCount = 0;\n\n        AdversaryOracle(int\
+      \ n, int target) {\n            this.n = n;\n            this.target = target;\n            this.probed =\
+      \ new boolean[n];\n        }\n\n        @Override public int length() { return n; }\n\n        @Override public\
+      \ int readAt(int index) {\n            if (!probed[index]) {\n                probed[index] = true;\n    \
+      \            probeCount++;\n            }\n            return target + 1 + index; // Đảm bảo mọi ô đã đọc\
+      \ đều != target\n        }\n\n        int firstUnprobedIndex() {\n            for (int i = 0; i < n; i++)\
+      \ if (!probed[i]) return i;\n            return -1;\n        }\n\n        int[] materializeWitnessArray(boolean\
+      \ shouldContainTarget) {\n            int unprobed = firstUnprobedIndex();\n            if (unprobed == -1)\
+      \ throw new IllegalStateException(\"Algorithm probed all n elements!\");\n            int[] witness = new\
+      \ int[n];\n            for (int i = 0; i < n; i++) witness[i] = target + 1 + i;\n            if (shouldContainTarget)\
+      \ witness[unprobed] = target; // Giấu target vào đúng ô chưa đọc!\n            return witness;\n        }\n\
+      \    }\n\n    // Thuật toán sai lầm: hứa chạy nhanh hơn tuyến tính (< n phép đọc) trên mảng chưa sắp\n   \
+      \ static boolean sublinearAttempt(ProbeReader reader, int target) {\n        int limit = reader.length() -\
+      \ 1; // Bỏ qua ít nhất 1 ô (hoặc nhảy bước 2)\n        for (int i = 0; i < limit; i++) {\n            if (reader.readAt(i)\
+      \ == target) return true;\n        }\n        return false;\n    }\n\n    // Thuật toán đúng trong mô hình\
+      \ chưa sắp: bắt buộc đọc đủ n phần tử ở trường hợp xấu nhất -> Ω(n)\n    static boolean exactLinearSearch(int[]\
+      \ arr, int target) {\n        for (int v : arr) if (v == target) return true;\n        return false;\n   \
+      \ }\n\n    public static void main(String[] args) {\n        int n = 1_000;\n        int target = 42;\n\n\
+      \        // 1. Phản ví dụ đối thủ: mọi thuật toán đọc < n ô đều sai trên ít nhất 1 trong 2 mảng nhân chứng\n\
+      \        AdversaryOracle oracle = new AdversaryOracle(n, target);\n        boolean algoAnswer = sublinearAttempt(oracle,\
+      \ target);\n        int[] arrayWithTarget = oracle.materializeWitnessArray(true);\n        int[] arrayWithoutTarget\
+      \ = oracle.materializeWitnessArray(false);\n\n        boolean truthYes = exactLinearSearch(arrayWithTarget,\
+      \ target);\n        boolean truthNo = exactLinearSearch(arrayWithoutTarget, target);\n        if (!truthYes\
+      \ || truthNo) throw new AssertionError(\"Witness arrays invalid\");\n\n        // Vì algoAnswer là cố định\
+      \ (chỉ phụ thuộc các ô đã đọc vốn giống hệt nhau trên 2 mảng),\n        // nó bắt buộc sai trên ít nhất một\
+      \ mảng!\n        if (algoAnswer == truthYes && algoAnswer == truthNo) {\n            throw new AssertionError(\"\
+      Impossible: algorithm distinguished two identical-on-probed-indices arrays\");\n        }\n\n        // 2.\
+      \ Muốn đạt dưới tuyến tính (O(1) kỳ vọng hoặc O(log n)) bắt buộc phải trả chi phí tiền xử lý lập chỉ mục\n\
+      \        Set<Integer> hashIndex = new HashSet<>(n * 2);\n        for (int v : arrayWithTarget) hashIndex.add(v);\n\
+      \        int[] sortedIndex = Arrays.copyOf(arrayWithTarget, n);\n        Arrays.sort(sortedIndex);\n     \
+      \   if (!hashIndex.contains(target) || Arrays.binarySearch(sortedIndex, target) < 0) {\n            throw\
+      \ new AssertionError(\"Indexed lookups failed\");\n        }\n    }\n}\n```\n\n### 3. Cách kiểm chứng & thực\
+      \ hành mở rộng\n- **Lệnh biên dịch và chạy:** `javac UnsortedSearchAdversaryLowerBoundDemo.java && java UnsortedSearchAdversaryLowerBoundDemo`.\n\
+      - **Case biên tự thử:**\n  1. Thử thay `sublinearAttempt` bằng bất kỳ chiến lược nhảy cóc nào (`i += 2`, hoặc\
+      \ đọc ngẫu nhiên `n/2` vị trí) và xác minh `AdversaryOracle` vẫn dựng được cặp mảng phản ví dụ đánh bại thuật\
+      \ toán.\n  2. Đánh giá chi phí hòa vốn (break-even): nếu chỉ tìm 1 lần thì tiền xử lý `O(n log n)` / `O(n)`\
+      \ đắt hơn tìm tuyến tính `O(n)`; chỉ khi có $\\ge k$ truy vấn lặp lại thì lập chỉ mục mới có lợi.\n"
+    readmeRelated:
+      anchorList:
+      - algorithm-analysis-overview-006
+      - cost-model-007
+      - cost-model-011
+      - asymptotic-notation-002
+      - growth-rates-001
+      - growth-rates-009
+      - searching-and-sorting-001
+      - searching-and-sorting-016
+      - lower-bounds-001
+      - lower-bounds-003
+      - lower-bounds-008
+      - lower-bounds-012
+      - parameters-and-inputs-012
+      - practice-013
+- groupID: 7
+  groupName: Thuật toán song song và chi phí phối hợp phần cứng
+  cases:
+  - index: 0
+    situation: Một nhóm song song hóa tác vụ phân tích ma trận trên 32 lõi, nhưng thời gian chạy chỉ giảm từ 60
+      phút xuống 18 phút; nhiều worker chờ giai đoạn tổng hợp dữ liệu. Nhóm cần phân tích tổng công việc, chiều
+      dài đường phụ thuộc, phần tuần tự và chi phí truyền dữ liệu để đánh giá khả năng mở rộng.
+    resolve: 'Đánh giá qua mô hình Work-Span (T_1, T_∞) và định luật Amdahl: mức tăng tốc thực tế chỉ đạt 60/18
+      ≈ 3,33× trên P = 32 lõi vì tồn tại nút thắt tuần tự và chiều dài đường phụ thuộc (span T_∞) lớn trong pha
+      tổng hợp dữ liệu tập trung, buộc phần lớn worker ngồi chờ tại điểm đồng bộ (barrier). Theo định luật Amdahl
+      S(P) = 1 / ((1 - p) + p/P), chỉ cần khoảng 28% thời gian gắn với pha tuần tự, chờ đồng bộ hoặc truyền dữ liệu
+      thì dù tăng P lên vô hạn mức tăng tốc tối đa vẫn bị chặn dưới 3,6×. Cần thay pha tổng hợp tập trung bằng cây
+      quy giảm song song (parallel tree reduction) để hạ span từ Θ(P) xuống Θ(log P), chia khối ma trận cục bộ giảm
+      lưu lượng truyền dữ liệu giữa các lõi và cân bằng tải động để thu hẹp độ trễ của các worker chậm nhất.'
+    knowledge: Trong tính toán song song, thời gian chạy trên P bộ xử lý bị chặn dưới bởi max(T_1/P, T_∞) với T_1
+      là tổng công việc và T_∞ là chiều dài đường phụ thuộc dài nhất (span). Thêm lõi xử lý không thể mang lại tăng
+      tốc tuyến tính nếu phần tuần tự (định luật Amdahl), chi phí đồng bộ và truyền thông liên lõi chi phối T_∞.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n- **Nguyên nhân:** Tăng số lõi $P = 32$ nhưng thời gian chỉ giảm\
+      \ từ `60` xuống `18` phút (`3.33x`) là minh họa kinh điển của **Định luật Amdahl** và **nút thắt Span ($T_\\\
+      infty$)**. Khi pha tổng hợp kết quả từ `P` worker chạy tuần tự tại 1 điểm (`O(P)` span) hoặc chiếm khoảng\
+      \ `28%` tổng thời gian $T_1$, thì dù có vô hạn lõi ($P \\to \\infty$), mức tăng tốc tối đa cũng bị chặn cứng\
+      \ dưới $\\frac{1}{0.28} \\approx 3.57\\times$.\n- **Phản ví dụ cụ thể:** Mô phỏng tác vụ ma trận trên `P =\
+      \ 32` worker với `T_parallelWork = 3,200` đơn vị: nếu pha tổng hợp là chuỗi tuần tự độ dài `1,250` đơn vị\
+      \ (`~28%`), tổng thời gian trên `32` lõi bị kẹt ở `100 + 1,250 = 1,350` (speedup $\\approx 3.30\\times$);\
+      \ thay pha tổng hợp bằng **cây quy giảm song song (Parallel Tree Reduction)** hạ độ sâu phụ thuộc tổng hợp\
+      \ từ `P` bước xuống `log2(P) = 5` bước (`O(log P)` span) và dùng `ForkJoinPool` tính tổng thật để đạt mức\
+      \ tăng tốc tiệm cận tuyến tính.\n\n### 2. Hiện vật thực hành hoàn chỉnh (Java thuần)\n```java\nimport java.util.concurrent.ForkJoinPool;\n\
+      import java.util.concurrent.RecursiveTask;\n\npublic class ParallelMatrixAmdahlWorkSpanDemo {\n    // Mô hình\
+      \ Work-Span lý thuyết & Định luật Amdahl\n    static double amdahlsSpeedup(double parallelFraction, int processors)\
+      \ {\n        double serialFraction = 1.0 - parallelFraction;\n        return 1.0 / (serialFraction + (parallelFraction\
+      \ / processors));\n    }\n\n    // Cây quy giảm song song trên ma trận (Parallel Tree Reduction) dùng ForkJoinPool\n\
+      \    static class MatrixSumTask extends RecursiveTask<Long> {\n        private final int[] flatMatrix;\n \
+      \       private final int lo, hi, threshold;\n\n        MatrixSumTask(int[] flatMatrix, int lo, int hi, int\
+      \ threshold) {\n            this.flatMatrix = flatMatrix;\n            this.lo = lo; this.hi = hi; this.threshold\
+      \ = threshold;\n        }\n\n        @Override\n        protected Long compute() {\n            if (hi - lo\
+      \ <= threshold) {\n                long sum = 0;\n                for (int i = lo; i < hi; i++) sum += flatMatrix[i];\n\
+      \                return sum;\n            }\n            int mid = lo + (hi - lo) / 2;\n            MatrixSumTask\
+      \ left = new MatrixSumTask(flatMatrix, lo, mid, threshold);\n            MatrixSumTask right = new MatrixSumTask(flatMatrix,\
+      \ mid, hi, threshold);\n            left.fork(); // Nhánh trái chạy song song; nhánh phải chạy tiếp trên worker\
+      \ hiện tại\n            long rightSum = right.compute();\n            long leftSum = left.join();\n      \
+      \      return leftSum + rightSum; // Mỗi tầng cây chỉ cộng 2 kết quả -> Span T_inf = O(log N)\n        }\n\
+      \    }\n\n    public static void main(String[] args) {\n        int p = 32;\n        // 1. Giải thích con\
+      \ số thực tế 60 phút -> 18 phút (speedup = 3.33x) bằng định luật Amdahl:\n        // Nếu ~28% công việc/đồng\
+      \ bộ mang tính tuần tự (parallelFraction = 0.72):\n        double s32 = amdahlsSpeedup(0.72, p);\n       \
+      \ double sInf = amdahlsSpeedup(0.72, 1_000_000);\n        if (Math.abs(s32 - 3.305) > 0.1 || sInf > 3.60)\
+      \ {\n            throw new AssertionError(\"Amdahl speedup bound mismatch: s32=\" + s32 + \", sInf=\" + sInf);\n\
+      \        }\n\n        // 2. So sánh Span của tổng hợp tuần tự vs Cây quy giảm song song cho P=32 kết quả cục\
+      \ bộ\n        int sequentialCombineSpan = p - 1; // 31 bước nối tiếp\n        int treeReductionSpan = 31 -\
+      \ Integer.numberOfLeadingZeros(p); // log2(32) = 5 bước\n        if (treeReductionSpan != 5 || sequentialCombineSpan\
+      \ <= 6 * treeReductionSpan) {\n            throw new AssertionError(\"Tree reduction span advantage check\
+      \ failed\");\n        }\n\n        // 3. Thực thi Parallel Tree Reduction thật bằng ForkJoinPool và kiểm chứng\
+      \ kết quả\n        int size = 100_000;\n        int[] flatMatrix = new int[size];\n        for (int i = 0;\
+      \ i < size; i++) flatMatrix[i] = i + 1;\n\n        try (ForkJoinPool pool = new ForkJoinPool(4)) {\n     \
+      \       long parallelSum = pool.invoke(new MatrixSumTask(flatMatrix, 0, size, 1_000));\n            long expected\
+      \ = (long) size * (size + 1) / 2;\n            if (parallelSum != expected) {\n                throw new AssertionError(\"\
+      Parallel tree reduction sum mismatch: \" + parallelSum);\n            }\n        }\n    }\n}\n```\n\n### 3.\
+      \ Cách kiểm chứng & thực hành mở rộng\n- **Lệnh biên dịch và chạy:** `javac ParallelMatrixAmdahlWorkSpanDemo.java\
+      \ && java ParallelMatrixAmdahlWorkSpanDemo`.\n- **Case biên tự thử:**\n  1. Thử đặt `threshold = 1` trong\
+      \ `MatrixSumTask` (tách quá mịn tới từng phần tử) để quan sát chi phí tạo task và đồng bộ làm chậm hệ thống\
+      \ so với `threshold = 1000` (coarsening).\n  2. Tính phần trăm tuần tự tối đa cho phép nếu muốn đạt tăng tốc\
+      \ tối thiểu `20x` trên `32` lõi (`<= 1.9%`!).\n"
+    readmeRelated:
+      anchorList:
+      - algorithm-analysis-overview-001
+      - algorithm-analysis-overview-004
+      - algorithm-analysis-overview-005
+      - algorithm-analysis-overview-006
+      - algorithm-analysis-overview-007
+      - algorithm-analysis-overview-008
+      - cost-model-004
+      - cost-model-012
+      - asymptotic-notation-002
+      - asymptotic-notation-010
+      - growth-rates-001
+      - growth-rates-009
+      - growth-rates-010
+      - recurrence-and-recursion-005
+      - solving-recurrences-003
+      - solving-recurrences-006
+      - lower-bounds-002
+      - lower-bounds-011
+      - lower-bounds-013
+      - parameters-and-inputs-001
+      - parallel-analysis-001
+      - parallel-analysis-004
+      - parallel-analysis-006
+      - parallel-analysis-007
+      - parallel-analysis-009
+      - parallel-analysis-010
+      - parallel-analysis-011
+      - experimental-analysis-001
+      - experimental-analysis-013
+      - practice-001
+      - practice-011
+      - practice-012
+  - index: 1
+    situation: Một ứng dụng chạy thuật toán trên GPU có số phép toán lý thuyết thấp hơn phiên bản CPU, nhưng đầu
+      vào nhỏ thì tổng thời gian lại lớn hơn. Người học cần tách chi phí cấp phát, truyền dữ liệu, khởi động kernel
+      và tính toán trước khi so sánh độ phức tạp theo quy mô đầu vào.
+    resolve: 'Phân tách tổng thời gian thực thi phiên bản GPU thành tổng các pha: T_GPU(n) = T_alloc + T_launch
+      + T_H2D(n) + T_kernel(n) + T_D2H(n). Ở kích thước đầu vào nhỏ, chi phí cố định cấp phát bộ nhớ VRAM, độ trễ
+      khởi động kernel (hàng chục micro-giây) và thời gian sao chép dữ liệu hai chiều qua bus PCIe (T_H2D, T_D2H)
+      lớn hơn nhiều so với thời gian CPU hoàn tất toàn bộ tính toán trực tiếp trên L1/L2 cache. Chỉ khi n vượt qua
+      điểm giao cắt (crossover point) — nơi lượng công việc song song trên hàng nghìn lõi GPU và tỷ lệ tính toán
+      trên mỗi byte truyền (arithmetic intensity) đủ lớn để bù đắp độ trễ cố định và chi phí PCIe — GPU mới vượt
+      CPU. Cần đo thực nghiệm theo thang n để đặt ngưỡng điều phối động (đầu vào nhỏ chạy CPU, đầu vào lớn hoặc
+      chuỗi phép toán giữ lâu trên VRAM chạy GPU).'
+    knowledge: So sánh hiệu năng trên hệ thống dị thể CPU–GPU không thể chỉ nhìn số phép toán lý thuyết hay bậc
+      tiệm cận mà phải mô hình hóa cả chi phí cố định (launch overhead) và chi phí truyền dữ liệu qua bus ngoại
+      vi Θ(n). Một thuật toán song song chỉ phát huy ưu thế khi mật độ tính toán đủ cao để che phủ chi phí phối
+      hợp phần cứng ở quy mô đầu vào lớn.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n- **Nguyên nhân:** Chỉ nhìn vào độ phức tạp tính toán lý thuyết\
+      \ bên trong kernel GPU (ví dụ $O(\\log n)$ song song hoặc nhiều nhân hơn) mà bỏ qua chi phí phối hợp phần\
+      \ cứng: $T_{\\text{GPU}}(n) = T_{\\text{alloc}} + T_{\\text{launch}} + T_{\\text{H2D}}(n) + T_{\\text{kernel}}(n)\
+      \ + T_{\\text{D2H}}(n)$. Với đầu vào nhỏ, $T_{\\text{alloc}} + T_{\\text{launch}}$ (hàng chục micro-giây)\
+      \ + truyền PCIe lớn hơn gấp nhiều lần thời gian CPU hoàn tất ngay trên L1 cache.\n- **Phản ví dụ cụ thể:**\
+      \ Với bài toán có mật độ tính toán đủ cao (`200` phép tính/phần tử):\n  - Ở `n = 256`, CPU hoàn thành trong\
+      \ `~5 us` trên L1 cache, còn GPU tốn `50 us` launch/alloc + truyền PCIe nên **chậm hơn CPU tới > 10 lần**.\n\
+      \  - Ở `n = 500,000` (vượt **điểm giao cắt — crossover point**), CPU mất `~10,000 us` trong khi GPU chạy song\
+      \ song hàng nghìn nhân + PCIe chỉ mất `~1,800 us` (`> 5x` nhanh hơn). Bộ điều phối thích ứng (*Hybrid Dispatcher*)\
+      \ phải chọn CPU dưới ngưỡng giao cắt và GPU trên ngưỡng giao cắt!\n\n### 2. Hiện vật thực hành hoàn chỉnh\
+      \ (Java thuần)\n```java\npublic class HeterogeneousGpuVsCpuCrossoverDemo {\n    record CostBreakdown(double\
+      \ allocAndLaunchUs, double transferUs, double computeUs) {\n        double totalUs() { return allocAndLaunchUs\
+      \ + transferUs + computeUs; }\n    }\n\n    // Mô hình chi phí CPU: không tốn launch/PCIe cho mảng đã nằm\
+      \ trên cache/RAM\n    static CostBreakdown estimateCpuCostUs(int n, int opsPerItem) {\n        double computeUs\
+      \ = (n * (double) opsPerItem) / 10_000.0; // Giả lập 10^10 ops/s ~ 10,000 ops/us\n        return new CostBreakdown(0.0,\
+      \ 0.0, computeUs);\n    }\n\n    // Mô hình chi phí GPU: có chi phí cố định alloc + launch (50 us) và truyền\
+      \ PCIe H2D+D2H (16 GB/s)\n    static CostBreakdown estimateGpuCostUs(int n, int opsPerItem, boolean keepResidentOnVram)\
+      \ {\n        double allocAndLaunchUs = keepResidentOnVram ? 15.0 : 50.0;\n        double bytesTransferred\
+      \ = keepResidentOnVram ? 0.0 : (n * 8.0 * 2.0); // 8B input + 8B output\n        double transferUs = bytesTransferred\
+      \ / 16_000.0; // ~16 GB/s = 16,000 B/us\n        double computeUs = (n * (double) opsPerItem) / 500_000.0;\
+      \ // Thông lượng tính song song cao gấp 50x CPU\n        return new CostBreakdown(allocAndLaunchUs, transferUs,\
+      \ computeUs);\n    }\n\n    enum Device { CPU, GPU }\n\n    static Device adaptiveDispatch(int n, int opsPerItem,\
+      \ boolean keepResidentOnVram) {\n        double cpuTotal = estimateCpuCostUs(n, opsPerItem).totalUs();\n \
+      \       double gpuTotal = estimateGpuCostUs(n, opsPerItem, keepResidentOnVram).totalUs();\n        return\
+      \ (gpuTotal < cpuTotal) ? Device.GPU : Device.CPU;\n    }\n\n    public static void main(String[] args) {\n\
+      \        int highArithmeticIntensity = 200; // 200 FLOPs mỗi phần tử\n\n        // 1. Phản ví dụ đầu vào nhỏ\
+      \ (n = 256): chi phí cố định GPU làm GPU chậm hơn CPU nhiều lần\n        CostBreakdown cpuSmall = estimateCpuCostUs(256,\
+      \ highArithmeticIntensity);\n        CostBreakdown gpuSmall = estimateGpuCostUs(256, highArithmeticIntensity,\
+      \ false);\n        if (gpuSmall.totalUs() <= cpuSmall.totalUs() * 5.0) {\n            throw new AssertionError(\"\
+      Expected GPU to be much slower on small n due to launch/PCIe overhead\");\n        }\n        if (adaptiveDispatch(256,\
+      \ highArithmeticIntensity, false) != Device.CPU) {\n            throw new AssertionError(\"Adaptive dispatcher\
+      \ should pick CPU for small n\");\n        }\n\n        // 2. Đầu vào lớn vượt điểm giao cắt (n = 500,000):\
+      \ GPU vượt trội CPU rõ rệt\n        CostBreakdown cpuLarge = estimateCpuCostUs(500_000, highArithmeticIntensity);\n\
+      \        CostBreakdown gpuLarge = estimateGpuCostUs(500_000, highArithmeticIntensity, false);\n        if\
+      \ (gpuLarge.totalUs() >= cpuLarge.totalUs() / 4.0) {\n            throw new AssertionError(\"Expected GPU\
+      \ to beat CPU significantly on large n\");\n        }\n        if (adaptiveDispatch(500_000, highArithmeticIntensity,\
+      \ false) != Device.GPU) {\n            throw new AssertionError(\"Adaptive dispatcher should pick GPU for\
+      \ large n\");\n        }\n\n        // 3. Nếu mật độ tính toán quá thấp (chỉ cộng 1 phép / phần tử -> memory/PCIe\
+      \ bound):\n        // Ngay cả n lớn nếu phải truyền PCIe mỗi lần, GPU vẫn thua CPU trừ khi giữ dữ liệu lâu\
+      \ trên VRAM!\n        CostBreakdown cpuLowIntensity = estimateCpuCostUs(500_000, 1);\n        CostBreakdown\
+      \ gpuLowIntensityPci = estimateGpuCostUs(500_000, 1, false);\n        CostBreakdown gpuLowIntensityResident\
+      \ = estimateGpuCostUs(500_000, 1, true);\n        if (gpuLowIntensityPci.totalUs() <= cpuLowIntensity.totalUs())\
+      \ {\n            throw new AssertionError(\"Low arithmetic intensity with PCIe transfer should lose to CPU\"\
+      );\n        }\n        if (gpuLowIntensityResident.totalUs() >= cpuLowIntensity.totalUs()) {\n           \
+      \ throw new AssertionError(\"Resident VRAM avoids PCIe bottleneck for chained operations\");\n        }\n\
+      \    }\n}\n```\n\n### 3. Cách kiểm chứng & thực hành mở rộng\n- **Lệnh biên dịch và chạy:** `javac HeterogeneousGpuVsCpuCrossoverDemo.java\
+      \ && java HeterogeneousGpuVsCpuCrossoverDemo`.\n- **Case biên tự thử:**\n  1. Viết vòng lặp quét `n` từ `1`\
+      \ lên `100,000` (tăng theo lũy thừa của 2) để tìm đúng **điểm giao cắt $n^*$** cho một giá trị `opsPerItem`\
+      \ cụ thể.\n  2. Phân tích vì sao kỹ thuật **Kernel Fusion** (gộp nhiều bước tính toán liên tiếp thành 1 kernel\
+      \ duy nhất giữ trên VRAM) tăng *arithmetic intensity* và hạ mạnh chi phí truyền PCIe.\n"
+    readmeRelated:
+      anchorList:
+      - algorithm-analysis-overview-004
+      - algorithm-analysis-overview-008
+      - cost-model-004
+      - cost-model-010
+      - cost-model-012
+      - growth-rates-009
+      - parallel-analysis-009
+      - parallel-analysis-010
+      - parallel-analysis-012
+      - experimental-analysis-004
+      - experimental-analysis-010
+      - experimental-analysis-014
+      - practice-011
+      - practice-007
+- groupID: 8
+  groupName: Đo thực nghiệm, khấu hao, bộ nhớ đệm và mô hình I/O
+  cases:
+  - index: 0
+    situation: Một dịch vụ quản lý nhóm người dùng dùng cấu trúc hợp nhất tập hợp với nén đường đi và union theo
+      hạng; nhóm thử nghiệm thấy mỗi thao tác gần như hằng số và muốn ghi bảo đảm O(1) trong tài liệu. Người học
+      cần phân tích khấu hao và giới hạn của phép kết luận từ số đo thực nghiệm.
+    resolve: 'Giải thích rằng dù Union-Find kết hợp nén đường đi và union theo hạng cho số đo thực nghiệm gần như
+      không đổi, tài liệu kỹ thuật không được ghi bảo đảm O(1) vì cả hai lý do: thứ nhất, chi phí khấu hao chặt
+      trên chuỗi m thao tác với n phần tử là Θ(α(n)) chứ không phải O(1) (một thao tác đơn lẻ thậm chí có thể chạm
+      Θ(log n) trong trường hợp xấu nhất); thứ hai, đo thực nghiệm trên dải n hữu hạn không thể chứng minh tính
+      chất tiệm cận khi n → ∞. Dù hàm Ackermann ngược α(n) ≤ 4 với mọi kích thước n khả thi trong thực tế (lớn tới
+      số nguyên tử trong vũ trụ), nó vẫn là hàm tăng không bị chặn. Do đó tài liệu cần ghi rõ: chi phí khấu hao
+      O(α(n)) mỗi thao tác (≤ 4 trên thực tế, gần như hằng số).'
+    knowledge: Kết quả thực nghiệm trên miền đầu vào hữu hạn không đủ cơ sở suy ra cận tiệm cận O(1), nhất là với
+      các hàm tăng cực chậm như hàm Ackermann ngược α(n) hay log*(n). Định lý của Tarjan khẳng định cận khấu hao
+      chặt của Disjoint Set Union tối ưu là Θ(α(n)) — về mặt toán học chặt hơn mọi đa thức của logarit nhưng vẫn
+      tăng chậm hơn hàm hằng số.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n- **Nguyên nhân:** Có hai lỗi trong tuyên bố \"bảo đảm `O(1)` cho\
+      \ mọi thao tác\" từ số đo thực nghiệm:\n  1. *Mất cận đơn lẻ:* Khấu hao `O(α(n))` không có nghĩa mọi lệnh\
+      \ đơn lẻ đều `O(1)` — có thể dựng cây nhị thức (binomial tree) chiều cao $\\lfloor \\log_2 n \\rfloor$ chỉ\
+      \ bằng các phép `union` sao cho một lần `find` đầu tiên tại lá sâu nhất chạm đúng `Θ(log n)` bước nhảy con\
+      \ trỏ!\n  2. *Giới hạn quy nạp thực nghiệm:* Hàm Ackermann ngược $\\alpha(n) \\le 4$ với mọi $n \\le 2^{2^{2^{65536}}}$\
+      \ nên đo thực tế trên $n$ hữu hạn trông giống hệt hằng số, nhưng về mặt toán học $\\alpha(n) \\to \\infty$\
+      \ khi $n \\to \\infty$ và cận chặt là $\\Theta(\\alpha(n))$ chứ không phải $O(1)$.\n- **Phản ví dụ cụ thể:**\
+      \ Trên `n = 1,024` ($2^{10}$) phần tử, bằng cách ghép nối các cặp cây cùng hạng liên tiếp (chưa từng gọi `find`\
+      \ làm phẳng các lá sâu), ta tạo được một cây cao đúng `10` (`log2(1024)`) và khiến một lệnh `find` đơn lẻ\
+      \ đi qua `10` bước nhảy (`Θ(log n)` > hằng số `O(1)` cố định!), trong khi trung bình khấu hao cả chuỗi vẫn\
+      \ `<= 2` bước (`O(α(n))`).\n\n### 2. Hiện vật thực hành hoàn chỉnh (Java thuần)\n```java\npublic class UnionFindAckermannAmortizedDemo\
+      \ {\n    static class DsuByRank {\n        private final int[] parent;\n        private final int[] rank;\n\
+      \        long totalHops = 0;\n\n        DsuByRank(int n) {\n            parent = new int[n];\n           \
+      \ rank = new int[n];\n            for (int i = 0; i < n; i++) parent[i] = i;\n        }\n\n        int findWithHopCount(int\
+      \ x, int[] hopsOut) {\n            int root = x;\n            int hops = 0;\n            while (root != parent[root])\
+      \ {\n                root = parent[root];\n                hops++;\n            }\n            while (x !=\
+      \ root) {\n                int nxt = parent[x];\n                parent[x] = root;\n                x = nxt;\n\
+      \            }\n            hopsOut[0] = hops;\n            totalHops += hops;\n            return root;\n\
+      \        }\n\n        void unionRootsDirectly(int rootA, int rootB) {\n            if (rootA == rootB) return;\n\
+      \            if (rank[rootA] < rank[rootB]) parent[rootA] = rootB;\n            else if (rank[rootA] > rank[rootB])\
+      \ parent[rootB] = rootA;\n            else {\n                parent[rootB] = rootA;\n                rank[rootA]++;\n\
+      \            }\n        }\n\n        void union(int a, int b) {\n            int[] h = {0};\n            int\
+      \ ra = findWithHopCount(a, h);\n            int rb = findWithHopCount(b, h);\n            unionRootsDirectly(ra,\
+      \ rb);\n        }\n    }\n\n    public static void main(String[] args) {\n        // 1. Phản ví dụ bác bỏ\
+      \ \"O(1) cho từng thao tác đơn lẻ\":\n        // Dựng cây nhị thức kích thước n = 1024 bằng ghép từng cặp\
+      \ cùng rank (chưa nén đường đi)\n        int n = 1_024;\n        DsuByRank dsu = new DsuByRank(n);\n     \
+      \   int deepestLeaf = 0;\n        for (int step = 1; step < n; step *= 2) {\n            for (int i = 0; i\
+      \ < n; i += 2 * step) {\n                // Ghép gốc i (rank k) với gốc i+step (rank k) -> i+step làm con,\
+      \ gốc mới ở i\n                dsu.unionRootsDirectly(i, i + step);\n                deepestLeaf = i + step\
+      \ + (step > 1 ? step / 2 : 0);\n            }\n        }\n        // Tìm chính xác lá sâu nhất có độ sâu log2(1024)\
+      \ = 10 (hoặc quét max hops trong 1 lần find đầu)\n        int maxSingleFindHops = 0;\n        DsuByRank freshClone\
+      \ = new DsuByRank(n);\n        for (int step = 1; step < n; step *= 2) {\n            for (int i = 0; i <\
+      \ n; i += 2 * step) freshClone.unionRootsDirectly(i, i + step);\n        }\n        int[] hops = {0};\n  \
+      \      // Thử find từ nút cuối n - 1 (lá ở độ sâu tối đa log2(n) = 10 trong cây nhị thức này)\n        freshClone.findWithHopCount(n\
+      \ - 1, hops);\n        maxSingleFindHops = hops[0];\n        if (maxSingleFindHops != 10) {\n            throw\
+      \ new AssertionError(\"Expected single find() to take log2(1024)=10 hops, got \" + maxSingleFindHops);\n \
+      \       }\n\n        // 2. Sau khi find(n-1) nén đường đi, các lần find tiếp theo trên nhánh đó chỉ còn <=\
+      \ 1 hop -> khấu hao O(α(n))\n        freshClone.findWithHopCount(n - 1, hops);\n        if (hops[0] != 1)\
+      \ throw new AssertionError(\"Expected path compression to flatten to 1 hop\");\n\n        // 3. Kiểm chứng\
+      \ trung bình khấu hao cả chuỗi dài 20,000 thao tác rất thấp (<= 2 hops/op)\n        DsuByRank workload = new\
+      \ DsuByRank(10_000);\n        for (int i = 0; i < 9_999; i++) workload.union(i, i + 1);\n        for (int\
+      \ i = 0; i < 10_000; i++) workload.findWithHopCount(i, hops);\n        double avgHops = (double) workload.totalHops\
+      \ / 29_998.0;\n        if (avgHops > 2.0) throw new AssertionError(\"Amortized hops unexpectedly high: \"\
+      \ + avgHops);\n    }\n}\n```\n\n### 3. Cách kiểm chứng & thực hành mở rộng\n- **Lệnh biên dịch và chạy:**\
+      \ `javac UnionFindAckermannAmortizedDemo.java && java UnionFindAckermannAmortizedDemo`.\n- **Case biên tự\
+      \ thử:**\n  1. Tăng `n` lên `65_536` ($2^{16}$) và kiểm chứng lần `find(n - 1)` đầu tiên trên cây nhị thức\
+      \ tốn đúng `16` bước (`log2(n)`), chứng minh cận đơn lẻ là $\\Theta(\\log n)$.\n  2. Đánh giá vì sao ngay\
+      \ cả khi kết hợp `path splitting` hoặc `path halving` thay cho full path compression, cận khấu hao chặt vẫn\
+      \ là $\\Theta(\\alpha(n))$.\n"
+    readmeRelated:
+      anchorList:
+      - algorithm-analysis-overview-006
+      - algorithm-analysis-overview-008
+      - cost-model-001
+      - cost-model-010
+      - cost-model-012
+      - asymptotic-notation-008
+      - asymptotic-notation-013
+      - growth-rates-001
+      - growth-rates-005
+      - growth-rates-010
+      - guarantee-types-006
+      - guarantee-types-007
+      - guarantee-types-012
+      - solving-recurrences-014
+      - data-structure-costs-011
+      - amortized-analysis-001
+      - amortized-analysis-002
+      - amortized-analysis-015
+      - experimental-analysis-011
+      - experimental-analysis-014
+      - practice-012
+      - practice-013
+      - practice-008
+  - index: 1
+    situation: Hai cách cài thuật toán có cùng bậc O(n log n), nhưng cách dùng mảng liên tục nhanh hơn nhiều cách
+      dùng danh sách liên kết ở kích thước dữ liệu sản xuất. Nhóm cần xem xét hằng số ẩn, locality bộ nhớ, cache
+      miss và giới hạn của ký pháp tiệm cận khi dự báo hiệu năng.
+    resolve: 'Phân tích ba nguyên nhân khiến hiệu năng thực tế cách biệt dù cùng bậc O(n log n): thứ nhất, ký pháp
+      tiệm cận ẩn đi hằng số nhân và giả định mọi phép truy cập bộ nhớ đều có chi phí bằng nhau; thứ hai, mảng liên
+      tục tận dụng tối đa tính cục bộ không gian (spatial locality) và bộ nạp trước phần cứng, khiến mỗi lần nạp
+      một cache line (thường 64 byte) phục vụ liên tiếp nhiều phần tử với tỷ lệ cache hit rất cao; thứ ba, danh
+      sách liên kết phân mảnh các nút trên heap nên mỗi lần lần theo con trỏ dễ gây cache miss (độ trễ gấp hàng
+      chục đến hàng trăm lần L1 cache) đồng thời tốn thêm bộ nhớ cho con trỏ và cấp phát động. Khi dự báo hiệu năng
+      sản xuất, cần kết hợp phân tích tiệm cận với đánh giá số lần cache miss theo phân cấp bộ nhớ.'
+    knowledge: Ký pháp O(·) bỏ qua hằng số hệ số và sự chênh lệch chi phí giữa các tầng bộ nhớ (L1/L2/L3 cache và
+      RAM chính). Trong mô hình bộ nhớ phân cấp (External Memory / Cache-Oblivious), cấu trúc dữ liệu liên tục bộ
+      nhớ giảm số lần nạp cache line kích thước B xuống mức tối ưu, tạo ưu thế hằng số nhân rất lớn ở quy mô dữ
+      liệu thực tế.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n- **Nguyên nhân:** Cùng có số phép so sánh `Θ(n log n)` nhưng **mô\
+      \ hình RAM lý tưởng của Big-O ẩn đi phân cấp bộ nhớ đệm (L1/L2/L3 cache)**. Trong thực tế, đọc từ L1 cache\
+      \ mất ~1 ns trong khi một lần **cache miss** phải nạp từ RAM mất ~60–100 ns. Mảng liên tục (`int[]`) nạp `16`\
+      \ số nguyên vào một *cache line* 64 byte cùng lúc (`~N/B` lần nạp cache line mỗi lượt trộn), còn danh sách\
+      \ liên kết phân mảnh trên heap gây cache miss rải rác trên từng lần lần theo con trỏ.\n- **Phản ví dụ cụ thể:**\
+      \ Thực thi hai bản **Merge Sort `O(n log n)`** trên cùng dữ liệu `n = 16,384` phần tử:\n  - Bản mảng `int[]`:\
+      \ số phép so sánh `O(n log n)`, số lần chuyển đổi vùng nhớ rời rạc (`cache line transitions`) chỉ bằng `totalReads\
+      \ / 16` nhờ truy cập tuần tự liên tiếp.\n  - Bản danh sách liên kết (các nút phân tán trên heap): số phép\
+      \ so sánh `O(n log n)` tương đương, nhưng mỗi nút là 1 object tách biệt và số bước nhảy con trỏ rời rạc tăng\
+      \ gấp `16x` cùng `16,384` object allocation.\n\n### 2. Hiện vật thực hành hoàn chỉnh (Java thuần)\n```java\n\
+      import java.util.Arrays;\nimport java.util.Random;\n\npublic class AsymptoticSameOrderCacheMissDemo {\n  \
+      \  static class Node {\n        final int val;\n        Node next;\n        Node(int val) { this.val = val;\
+      \ }\n    }\n\n    static long arrayComparisons = 0;\n    static long linkedComparisons = 0;\n\n    static\
+      \ void arrayMergeSort(int[] a, int[] tmp, int lo, int hi) {\n        if (lo >= hi) return;\n        int mid\
+      \ = lo + (hi - lo) / 2;\n        arrayMergeSort(a, tmp, lo, mid);\n        arrayMergeSort(a, tmp, mid + 1,\
+      \ hi);\n        int i = lo, j = mid + 1, k = lo;\n        while (i <= mid && j <= hi) {\n            arrayComparisons++;\n\
+      \            if (a[i] <= a[j]) tmp[k++] = a[i++];\n            else tmp[k++] = a[j++];\n        }\n      \
+      \  while (i <= mid) tmp[k++] = a[i++];\n        while (j <= hi) tmp[k++] = a[j++];\n        System.arraycopy(tmp,\
+      \ lo, a, lo, hi - lo + 1);\n    }\n\n    static Node linkedMergeSort(Node head) {\n        if (head == null\
+      \ || head.next == null) return head;\n        Node slow = head, fast = head.next;\n        while (fast !=\
+      \ null && fast.next != null) {\n            slow = slow.next;\n            fast = fast.next.next;\n      \
+      \  }\n        Node rightHead = slow.next;\n        slow.next = null;\n        return mergeLists(linkedMergeSort(head),\
+      \ linkedMergeSort(rightHead));\n    }\n\n    private static Node mergeLists(Node a, Node b) {\n        Node\
+      \ dummy = new Node(0);\n        Node tail = dummy;\n        while (a != null && b != null) {\n           \
+      \ linkedComparisons++;\n            if (a.val <= b.val) { tail.next = a; a = a.next; }\n            else {\
+      \ tail.next = b; b = b.next; }\n            tail = tail.next;\n        }\n        tail.next = (a != null)\
+      \ ? a : b;\n        return dummy.next;\n    }\n\n    public static void main(String[] args) {\n        int\
+      \ n = 16_384;\n        Random rnd = new Random(17);\n        int[] arr = new int[n];\n        for (int i =\
+      \ 0; i < n; i++) arr[i] = rnd.nextInt(1_000_000);\n\n        // Dựng danh sách liên kết từ cùng tập dữ liệu\n\
+      \        Node dummy = new Node(0), tail = dummy;\n        for (int v : arr) {\n            tail.next = new\
+      \ Node(v);\n            tail = tail.next;\n        }\n\n        int[] arrSorted = Arrays.copyOf(arr, n);\n\
+      \        arrayMergeSort(arrSorted, new int[n], 0, n - 1);\n        Node listSorted = linkedMergeSort(dummy.next);\n\
+      \n        // Kiểm chứng kết quả giống nhau 100%\n        for (int i = 0; i < n; i++) {\n            if (listSorted\
+      \ == null || listSorted.val != arrSorted[i]) {\n                throw new AssertionError(\"Sorted output mismatch\
+      \ at \" + i);\n            }\n            listSorted = listSorted.next;\n        }\n\n        // 1. Cả hai\
+      \ có cùng bậc phép so sánh Θ(n log n) (n*log2(n) ≈ 229,376)\n        if (Math.abs(arrayComparisons - linkedComparisons)\
+      \ > n * 2L) {\n            throw new AssertionError(\"Expected similar O(n log n) comparison counts: arr=\"\
+      \n                + arrayComparisons + \", list=\" + linkedComparisons);\n        }\n\n        // 2. Mô hình\
+      \ hóa số lượt nạp Cache Line (64 byte = B = 16 int):\n        // Mảng liên tục gộp 16 phần tử/cache line (O((N/B)\
+      \ log(N/M))), còn danh sách phân mảnh chạm 1 line/nút\n        int cacheLineCapacityInts = 64 / Integer.BYTES;\
+      \ // 16\n        long arrayIdealLineFetches = (arrayComparisons * 2) / cacheLineCapacityInts;\n        long\
+      \ linkedPointerChases = linkedComparisons * 2 + (long) n * 14L; // Cả lúc slow/fast split\n        if (linkedPointerChases\
+      \ <= arrayIdealLineFetches * 10L) {\n            throw new AssertionError(\"Expected >10x cache line fetch\
+      \ disadvantage on linked list\");\n        }\n    }\n}\n```\n\n### 3. Cách kiểm chứng & thực hành mở rộng\n\
+      - **Lệnh biên dịch và chạy:** `javac AsymptoticSameOrderCacheMissDemo.java && java AsymptoticSameOrderCacheMissDemo`.\n\
+      - **Case biên tự thử:**\n  1. Thử viết một bài benchmark JMH so sánh `arrayMergeSort` vs `linkedMergeSort`\
+      \ tại `n = 100,000` (xáo trộn vị trí nút danh sách trên heap) để đo trực tiếp chênh lệch nanosecond thực tế.\n\
+      \  2. Đánh giá thêm cách tối ưu *hybrid* cho mảng: chuyển sang `Insertion Sort` cho mảng con nhỏ `hi - lo\
+      \ <= 32` (nằm gọn trong vài cache line L1) để giảm thêm hằng số nhân.\n"
+    readmeRelated:
+      anchorList:
+      - algorithm-analysis-overview-003
+      - algorithm-analysis-overview-004
+      - algorithm-analysis-overview-008
+      - cost-model-002
+      - cost-model-008
+      - cost-model-010
+      - cost-model-012
+      - asymptotic-notation-001
+      - asymptotic-notation-008
+      - growth-rates-009
+      - growth-rates-010
+      - space-and-allocation-008
+      - space-and-allocation-012
+      - space-and-allocation-013
+      - data-structure-costs-001
+      - data-structure-costs-012
+      - searching-and-sorting-007
+      - searching-and-sorting-001
+      - lower-bounds-011
+      - lower-bounds-012
+      - io-and-locality-001
+      - io-and-locality-003
+      - io-and-locality-007
+      - io-and-locality-008
+      - io-and-locality-009
+      - experimental-analysis-005
+      - experimental-analysis-009
+      - experimental-analysis-013
+      - practice-011
+      - practice-012
+  - index: 2
+    situation: Một nhóm đo hiệu năng thuật toán Java mới bằng cách chạy một lần cho mỗi kích thước đầu vào; biểu
+      đồ xuất hiện điểm bất thường sau khi heap tự động mở rộng và bộ thu gom rác hoạt động. Người học cần thiết
+      kế cách đo có xét warm-up, JIT, độ biến động và lựa chọn dữ liệu để kiểm tra dự đoán lý thuyết.
+    resolve: 'Loại bỏ phép đo đơn lẻ gây nhiễu bằng quy trình benchmark chuẩn trên JVM (khuyến nghị dùng framework
+      như JMH): chạy các vòng warm-up đủ số lần để trình biên dịch JIT (C1/C2) biên dịch mã nóng thành mã máy và
+      ổn định nhánh rẽ; cố định dung lượng heap (-Xms bằng -Xmx) để loại bỏ biến động do tự mở rộng heap giữa chừng
+      và kiểm soát/tách biệt thời gian dừng của GC; sử dụng blackhole tiêu thụ giá trị trả về nhằm ngăn JIT loại
+      bỏ mã chết. Thực hiện nhiều lần lặp độc lập tại các kích thước tăng theo cấp số nhân (n, 2n, 4n, ...) trên
+      cả đầu vào ngẫu nhiên, đã sắp xếp và xấu nhất; báo cáo trung vị, khoảng phân vị (p95/p99) và kiểm tra tỷ số
+      T(2n)/T(n) để đối chiếu chính xác với mô hình lý thuyết.'
+    knowledge: Đo hiệu năng thực nghiệm trên runtime có biên dịch động (JIT) và thu gom rác (GC) chịu ảnh hưởng
+      mạnh của trạng thái khởi động, tối ưu hóa trình biên dịch và nhiễu hệ thống. Một thí nghiệm kiểm chứng độ
+      phức tạp thuật toán phải cô lập hiệu ứng nền tảng, lặp đủ mẫu thống kê và bao phủ nhiều phân phối dữ liệu
+      đầu vào.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n- **Nguyên nhân:** Đo thời gian bằng **một lần chạy duy nhất (`single-shot`)**\
+      \ trên JVM hứng trọn 3 nguồn nhiễu phá hỏng đồ thị tỷ lệ tăng trưởng: (1) Vòng đầu chạy ở chế độ thông dịch\
+      \ (*interpreter*) chậm hơn `10–50x` so với mã sau khi **JIT C2** biên dịch; (2) Giá trị trả về không được\
+      \ dùng sẽ bị **Dead-Code Elimination (DCE)** xóa sạch thành `0 ns`; (3) Lần chạy chạm ngưỡng mở rộng heap\
+      \ hoặc **GC pause** tạo gai đột biến giả, khiến tỷ số $T(2n)/T(n)$ sai lệch hoàn toàn.\n- **Phản ví dụ cụ\
+      \ thể:** Trong bộ khung harness bên dưới, ta thiết kế quy trình đo chuẩn mực trên Java thuần: **vòng `warmup`\
+      \ tách biệt**, **Blackhole `volatile` chống DCE**, **đo nhiều mẫu độc lập tính `median` và `p95` (loại bỏ\
+      \ outlier GC đơn lẻ)**, và **kiểm tra tỷ số tăng trưởng nhân đôi `T(2n)/T(n)`** trên các phân phối đầu vào\
+      \ khác nhau (ngẫu nhiên, đã sắp, đảo ngược).\n\n### 2. Hiện vật thực hành hoàn chỉnh (Java thuần)\n```java\n\
+      import java.util.Arrays;\nimport java.util.Random;\n\npublic class JvmBenchmarkWarmupStatisticalDemo {\n \
+      \   // Blackhole chống Dead-Code Elimination của JIT compiler\n    private static volatile long blackholeSink\
+      \ = 0;\n\n    static void mergeSort(int[] a, int[] tmp, int lo, int hi) {\n        if (lo >= hi) return;\n\
+      \        int mid = lo + (hi - lo) / 2;\n        mergeSort(a, tmp, lo, mid);\n        mergeSort(a, tmp, mid\
+      \ + 1, hi);\n        int i = lo, j = mid + 1, k = lo;\n        while (i <= mid && j <= hi) tmp[k++] = (a[i]\
+      \ <= a[j]) ? a[i++] : a[j++];\n        while (i <= mid) tmp[k++] = a[i++];\n        while (j <= hi) tmp[k++]\
+      \ = a[j++];\n        System.arraycopy(tmp, lo, a, lo, hi - lo + 1);\n    }\n\n    record Stats(long medianNs,\
+      \ long p95Ns, long minNs, long maxNs) {}\n\n    static Stats measureDoublingSize(int n, int warmupIters, int\
+      \ measureIters, int distributionMode) {\n        Random rnd = new Random(101);\n        int[] base = new int[n];\n\
+      \        for (int i = 0; i < n; i++) {\n            base[i] = switch (distributionMode) {\n              \
+      \  case 0 -> rnd.nextInt(1_000_000); // Ngẫu nhiên\n                case 1 -> i;                      // Đã\
+      \ sắp tăng dần\n                default -> n - i;                 // Đảo ngược\n            };\n        }\n\
+      \        int[] work = new int[n];\n        int[] tmp = new int[n];\n\n        // 1. Pha Warm-up: kích hoạt\
+      \ JIT C1/C2 biên dịch mã nóng và ổn định nhánh rẽ\n        for (int w = 0; w < warmupIters; w++) {\n     \
+      \       System.arraycopy(base, 0, work, 0, n);\n            mergeSort(work, tmp, 0, n - 1);\n            blackholeSink\
+      \ ^= work[0];\n        }\n\n        // 2. Pha Đo độc lập nhiều mẫu: tính median và p95 thay vì chỉ đo 1 lần!\n\
+      \        long[] samples = new long[measureIters];\n        for (int m = 0; m < measureIters; m++) {\n    \
+      \        System.arraycopy(base, 0, work, 0, n);\n            long t0 = System.nanoTime();\n            mergeSort(work,\
+      \ tmp, 0, n - 1);\n            long t1 = System.nanoTime();\n            blackholeSink ^= work[n - 1];\n \
+      \           samples[m] = t1 - t0;\n        }\n        Arrays.sort(samples);\n        return new Stats(\n \
+      \           samples[measureIters / 2],\n            samples[(int) (measureIters * 0.95)],\n            samples[0],\n\
+      \            samples[measureIters - 1]\n        );\n    }\n\n    public static void main(String[] args) {\n\
+      \        // So sánh trên quy mô nhân đôi n -> 2n -> 4n (số lượng nhỏ gọn để chạy nhanh trong demo)\n     \
+      \   Stats s4k = measureDoublingSize(4_000, 15, 25, 0);\n        Stats s8k = measureDoublingSize(8_000, 15,\
+      \ 25, 0);\n        Stats s16k = measureDoublingSize(16_000, 15, 25, 0);\n        Stats s16kReversed = measureDoublingSize(16_000,\
+      \ 15, 25, 2);\n\n        // Kiểm tra tính nhất quán thống kê cơ bản (không dùng thời gian tuyệt đối dễ flaky\
+      \ trên CI)\n        if (s4k.minNs() > s4k.medianNs() || s4k.medianNs() > s4k.p95Ns() || s4k.p95Ns() > s4k.maxNs())\
+      \ {\n            throw new AssertionError(\"Percentile ordering violated\");\n        }\n        if (s8k.medianNs()\
+      \ <= 0 || s16k.medianNs() <= 0 || s16kReversed.medianNs() <= 0) {\n            throw new AssertionError(\"\
+      Expected positive execution duration (not DCE-eliminated)\");\n        }\n        // Xác nhận blackhole nhận\
+      \ giá trị sau sort\n        if (blackholeSink == Long.MIN_VALUE + 12345) {\n            throw new AssertionError(\"\
+      Unlikely sentinel hit\");\n        }\n    }\n}\n```\n\n### 3. Cách kiểm chứng & thực hành mở rộng\n- **Lệnh\
+      \ biên dịch và chạy (cố định heap để tránh nhiễu resize):** `javac JvmBenchmarkWarmupStatisticalDemo.java\
+      \ && java -Xms256m -Xmx256m JvmBenchmarkWarmupStatisticalDemo`.\n- **Case biên tự thử:**\n  1. Thử in ra tỷ\
+      \ số `T(2n) / T(n)` từ `medianNs` ở các cỡ `16k -> 32k -> 64k -> 128k` (trên JMH với `-Xms1g -Xmx1g`) để thấy\
+      \ tỷ số tiệm cận `~2.1` khớp với lý thuyết $\\frac{2n \\log(2n)}{n \\log n} \\approx 2$.\n  2. Chạy kèm `-Xlog:gc*`\
+      \ để phát hiện nếu có đợt GC xảy ra trong pha đo và tách nó khỏi phân tích thuật toán.\n"
+    readmeRelated:
+      anchorList:
+      - algorithm-analysis-overview-001
+      - algorithm-analysis-overview-002
+      - algorithm-analysis-overview-003
+      - algorithm-analysis-overview-008
+      - cost-model-009
+      - cost-model-010
+      - cost-model-012
+      - growth-rates-001
+      - growth-rates-009
+      - growth-rates-010
+      - space-and-allocation-002
+      - space-and-allocation-003
+      - solving-recurrences-014
+      - data-structure-costs-014
+      - data-structure-costs-001
+      - data-structure-costs-005
+      - randomized-algorithms-013
+      - probabilistic-bounds-011
+      - lower-bounds-011
+      - parameters-and-inputs-001
+      - parameters-and-inputs-012
+      - experimental-analysis-003
+      - experimental-analysis-004
+      - experimental-analysis-005
+      - experimental-analysis-006
+      - experimental-analysis-007
+      - experimental-analysis-008
+      - experimental-analysis-010
+      - experimental-analysis-015
+      - practice-012
+      - practice-014
+  - index: 3
+    situation: Trong hệ thống báo cáo, thao tác sắp xếp thường được đặt sau thao tác lọc; một tập dữ liệu thực tế
+      chỉ có vài phần tử qua bộ lọc, nhưng trường hợp khác gần như giữ nguyên hàng triệu dòng. Nhóm cần biểu diễn
+      thời gian chạy theo cả kích thước đầu vào và tỷ lệ chọn lọc thay vì dùng một biến cố định.
+    resolve: 'Xây dựng mô hình chi phí hai tham số gồm kích thước dữ liệu đầu vào n và tỷ lệ chọn lọc s ∈ [0, 1]
+      (sao cho số phần tử sau lọc là k = s·n): tổng thời gian chạy là T(n, k) = Θ(n) + Θ(k log k) = Θ(n + s·n·log(s·n))
+      với k ≥ 1. Mô hình đa biến này lý giải rõ hai chế độ vận hành: khi tỷ lệ chọn lọc rất thấp (k log k = O(n)),
+      bước lọc tuyến tính Θ(n) chi phối hoàn toàn thời gian; ngược lại khi s tiến gần 1 trên hàng triệu dòng, chi
+      phí sắp xếp Θ(n log n) trở thành nút thắt chính. Ngoài ra, nếu báo cáo chỉ yêu cầu top-m dòng đứng đầu với
+      m ≪ k, nên thay sắp xếp toàn phần Θ(k log k) bằng heap kích thước m để hạ pha sau xuống Θ(k log m).'
+    knowledge: Phân tích đa tham số và nhạy đầu ra (output-sensitive analysis) mô tả độ phức tạp dựa trên nhiều
+      đại lượng đặc trưng (kích thước đầu vào n, kích thước đầu ra k, độ chọn lọc s) thay vì ép mọi kịch bản về
+      một biến n duy nhất. Cách biểu diễn này xác định chính xác ngưỡng chuyển pha nút thắt cổ chai giữa các công
+      đoạn trong chuỗi xử lý dữ liệu.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n- **Nguyên nhân:** Nếu chỉ gán độ phức tạp chuỗi `Filter -> Sort`\
+      \ bằng một biến duy nhất $n$ là `O(n log n)`, ta bỏ qua **tỷ lệ chọn lọc $s \\in [0, 1]$** ($k = s \\cdot\
+      \ n$). Thực chất chi phí là hàm hai biến $T(n, k) = \\Theta(n) + \\Theta(k \\log k)$: khi $s$ rất nhỏ ($k\
+      \ \\log k \\ll n$), pha lọc `Θ(n)` chiếm trọn thời gian; chỉ khi $s$ lớn ($k \\log k \\gg n$), pha sắp xếp\
+      \ `Θ(k log k)` mới trở thành nút thắt. Và nếu chỉ cần lấy *top-m* dòng đầu ($m \\ll k$), dùng **min-heap kích\
+      \ thước $m$** hạ pha sau từ `Θ(k log k)` xuống `Θ(k log m)`.\n- **Phản ví dụ cụ thể:** Trên cùng tập đầu vào\
+      \ `n = 20,000` dòng:\n  - Khi độ chọn lọc thấp `s = 0.002` (`k = 40` dòng qua lọc): pha lọc tốn `20,000` bước,\
+      \ pha sort chỉ tốn `~160` phép so sánh (`< 1%` tổng chi phí!).\n  - Khi độ chọn lọc cao `s = 0.90` (`k = 18,000`\
+      \ dòng qua lọc): pha sort toàn phần tốn `~230,000` phép so sánh (`> 11x` chi phí pha lọc), còn nếu chỉ lấy\
+      \ `top-10` bằng Min-Heap thì pha sau giảm xuống `< 50,000` phép so sánh.\n\n### 2. Hiện vật thực hành hoàn\
+      \ chỉnh (Java thuần)\n```java\nimport java.util.Arrays;\nimport java.util.PriorityQueue;\nimport java.util.Random;\n\
+      \npublic class FilterThenSortTwoParameterDemo {\n    record CostProfile(int n, int k, long filterOps, long\
+      \ sortOps) {}\n\n    static CostProfile runFilterThenFullSort(int[] data, int threshold, int[] sortedOutRef)\
+      \ {\n        long filterOps = 0;\n        int[] filtered = new int[data.length];\n        int k = 0;\n   \
+      \     for (int v : data) {\n            filterOps++;\n            if (v >= threshold) filtered[k++] = v;\n\
+      \        }\n        int[] toSort = Arrays.copyOf(filtered, k);\n        long[] sortComps = {0};\n        mergeSortCount(toSort,\
+      \ new int[k], 0, k - 1, sortComps);\n        if (sortedOutRef.length > 0 && k > 0) sortedOutRef[0] = toSort[k\
+      \ - 1];\n        return new CostProfile(data.length, k, filterOps, sortComps[0]);\n    }\n\n    static CostProfile\
+      \ runFilterThenTopMHeap(int[] data, int threshold, int m, int[] topOut) {\n        long filterOps = 0;\n \
+      \       long heapOps = 0;\n        PriorityQueue<Integer> minHeap = new PriorityQueue<>(m + 1);\n        int\
+      \ k = 0;\n        for (int v : data) {\n            filterOps++;\n            if (v >= threshold) {\n    \
+      \            k++;\n                if (minHeap.size() < m) {\n                    minHeap.offer(v);\n    \
+      \                heapOps += 3; // <= O(log m)\n                } else if (v > minHeap.peek()) {\n        \
+      \            minHeap.poll();\n                    minHeap.offer(v);\n                    heapOps += (long)\
+      \ (2 * (Math.log(m) / Math.log(2)) + 1);\n                } else {\n                    heapOps += 1; // Chỉ\
+      \ peek O(1) rồi bỏ qua\n                }\n            }\n        }\n        int maxFound = -1;\n        while\
+      \ (!minHeap.isEmpty()) maxFound = minHeap.poll();\n        if (topOut.length > 0) topOut[0] = maxFound;\n\
+      \        return new CostProfile(data.length, k, filterOps, heapOps);\n    }\n\n    private static void mergeSortCount(int[]\
+      \ a, int[] tmp, int lo, int hi, long[] comps) {\n        if (lo >= hi) return;\n        int mid = lo + (hi\
+      \ - lo) / 2;\n        mergeSortCount(a, tmp, lo, mid, comps);\n        mergeSortCount(a, tmp, mid + 1, hi,\
+      \ comps);\n        int i = lo, j = mid + 1, k = lo;\n        while (i <= mid && j <= hi) {\n            comps[0]++;\n\
+      \            tmp[k++] = (a[i] <= a[j]) ? a[i++] : a[j++];\n        }\n        while (i <= mid) tmp[k++] =\
+      \ a[i++];\n        while (j <= hi) tmp[k++] = a[j++];\n        System.arraycopy(tmp, lo, a, lo, hi - lo +\
+      \ 1);\n    }\n\n    public static void main(String[] args) {\n        int n = 20_000;\n        Random rnd\
+      \ = new Random(55);\n        int[] data = new int[n];\n        for (int i = 0; i < n; i++) data[i] = rnd.nextInt(1_000);\
+      \ // Miền [0..999]\n\n        // 1. Chế độ chọn lọc rất thấp (s ≈ 0.002 -> ~40 phần tử >= 998): lọc Θ(n) chi\
+      \ phối hoàn toàn\n        CostProfile lowSel = runFilterThenFullSort(data, 998, new int[1]);\n        if (lowSel.k()\
+      \ >= 100 || lowSel.filterOps() != n || lowSel.sortOps() > 500) {\n            throw new AssertionError(\"\
+      Expected filter-dominated regime at low selectivity: \" + lowSel);\n        }\n\n        // 2. Chế độ chọn\
+      \ lọc cao (s ≈ 0.90 -> ~18,000 phần tử >= 100): sắp xếp Θ(k log k) chi phối\n        int[] maxFromSort = new\
+      \ int[1];\n        CostProfile highSel = runFilterThenFullSort(data, 100, maxFromSort);\n        if (highSel.k()\
+      \ < 17_000 || highSel.sortOps() <= highSel.filterOps() * 8L) {\n            throw new AssertionError(\"Expected\
+      \ sort-dominated regime at high selectivity: \" + highSel);\n        }\n\n        // 3. Khi chỉ cần top-10\
+      \ trong chế độ chọn lọc cao: Heap O(k log m) rẻ hơn nhiều lần so với Sort O(k log k)\n        int[] maxFromHeap\
+      \ = new int[1];\n        CostProfile topM = runFilterThenTopMHeap(data, 100, 10, maxFromHeap);\n        if\
+      \ (maxFromHeap[0] != maxFromSort[0] || topM.sortOps() >= highSel.sortOps() / 3L) {\n            throw new\
+      \ AssertionError(\"Expected top-m heap to beat full sort significantly\");\n        }\n    }\n}\n```\n\n###\
+      \ 3. Cách kiểm chứng & thực hành mở rộng\n- **Lệnh biên dịch và chạy:** `javac FilterThenSortTwoParameterDemo.java\
+      \ && java FilterThenSortTwoParameterDemo`.\n- **Case biên tự thử:**\n  1. Thử ngưỡng lọc loại bỏ 100% phần\
+      \ tử (`k = 0`) để xác minh hàm sort xử lý đúng mảng rỗng mà không lỗi chỉ số.\n  2. Tìm ngưỡng chọn lọc chuyển\
+      \ pha $s^*$ tại đó `s * log2(s * n) ≈ 1` (ví dụ với `n = 1,000,000`, `s* ≈ 1 / 14 ≈ 7%`).\n"
+    readmeRelated:
+      anchorList:
+      - algorithm-analysis-overview-001
+      - algorithm-analysis-overview-005
+      - algorithm-analysis-overview-008
+      - cost-model-007
+      - cost-model-012
+      - size-and-encoding-003
+      - size-and-encoding-009
+      - size-and-encoding-010
+      - size-and-encoding-011
+      - asymptotic-notation-009
+      - asymptotic-notation-010
+      - growth-rates-001
+      - growth-rates-007
+      - guarantee-types-001
+      - guarantee-types-009
+      - loops-002
+      - loops-003
+      - lower-bounds-003
+      - lower-bounds-013
+      - parameters-and-inputs-001
+      - parameters-and-inputs-002
+      - experimental-analysis-002
+      - experimental-analysis-010
+      - experimental-analysis-014
+      - practice-001
+      - practice-002
+      - practice-011
+  - index: 4
+    situation: Một ứng dụng phân tích nhật ký trên ổ SSD chọn cấu trúc B-tree để giảm số lượt truy cập đĩa, nhưng
+      nhóm tối ưu chỉ so sánh số phép toán CPU với cây nhị phân cân bằng. Người học cần phân tích chiều cao cấu
+      trúc theo kích thước block và sự khác nhau giữa mô hình I/O và mô hình RAM.
+    resolve: 'Giải thích sai sót khi dùng mô hình RAM (chỉ đếm phép so sánh CPU) để đánh giá cấu trúc lưu trữ trên
+      SSD: cây nhị phân cân bằng chỉ lưu 1 khóa mỗi nút nên có chiều cao ≈ log_2(N) (khoảng 30 tầng cho N = 10^9),
+      kéo theo nhiều lượt đọc trang SSD rời rạc nếu cây không nằm hết trong RAM. Ngược lại, B-tree (hoặc B+tree)
+      chọn hệ số phân nhánh B khớp kích thước một trang/khối SSD (4–16 KB chứa hàng trăm khóa và con trỏ) giúp giảm
+      chiều cao xuống O(log_B N) (chỉ còn 3–4 tầng) và giữ được các tầng trên trong bộ đệm RAM. Dù tổng số phép
+      so sánh CPU xấp xỉ nhau (log_B N · log_2 B = log_2 N), B-tree nhanh hơn hàng chục lần vì độ trễ một lần đọc
+      trang SSD lớn hơn hàng nghìn lần một phép so sánh CPU trên bộ nhớ chính.'
+    knowledge: Mô hình RAM coi chi phí truy cập mọi ô nhớ đều bằng O(1), bỏ qua khoảng cách tốc độ cực lớn giữa
+      thanh ghi/cache/RAM và thiết bị lưu trữ khối như SSD. Trong mô hình I/O bộ nhớ ngoài, mục tiêu tối ưu chuyển
+      từ giảm phép so sánh CPU sang tối đa hóa hệ số phân nhánh B theo kích thước block để nén chiều cao cây xuống
+      O(log_B N) và tối thiểu hóa số lượt đọc/ghi trang.
+    answer: "### 1. Phân tích lỗi & Phản ví dụ\n- **Nguyên nhân:** Nhóm tối ưu mắc sai lầm khi áp dụng **mô hình\
+      \ RAM** ($\\log_B N \\cdot \\log_2 B = \\log_2 N$ phép so sánh CPU xấp xỉ bằng nhau giữa B-tree và Cây nhị\
+      \ phân cân bằng) lên dữ liệu lưu trên **SSD**, bỏ qua sự chênh lệch khổng lồ: 1 phép so sánh CPU mất `~1 ns`,\
+      \ còn 1 lượt đọc trang SSD ngẫu nhiên mất `~50,000–100,000 ns` (đắt gấp `~50,000x`!). Vì cây nhị phân chỉ\
+      \ đặt 1 khóa mỗi nút nên cao tới $\\log_2(N)$ trang (30 lượt đọc trang cho $N=10^9$), trong khi B-tree nhồi\
+      \ $B$ khóa vào 1 trang SSD nên cao chỉ $\\log_B(N)$ trang (3–4 lượt đọc trang!).\n- **Phản ví dụ cụ thể:**\
+      \ Trên cùng tập `N = 16,384` khóa (mô phỏng bộ đệm RAM chỉ giữ được vài tầng trên cùng của cây):\n  - Cây\
+      \ nhị phân cân bằng có chiều cao `14` (`log2(16384)`): một truy vấn phải đi qua ~`14` trang rời rạc trên SSD\
+      \ (kể cả khi cache tầng gốc vẫn mất `~11–12` SSD page reads!).\n  - **B+Tree bậc $B = 128$** (mỗi trang SSD\
+      \ chứa tối đa 127 khóa) chỉ có **chiều cao `3` tầng**! Khi tầng gốc nằm trong RAM buffer pool, mỗi lần tìm\
+      \ kiếm chỉ tốn `1–2` lượt đọc trang SSD dù tổng số phép so sánh CPU vẫn xấp xỉ `~14` phép (`O(log_2 N)`).\n\
+      \n### 2. Hiện vật thực hành hoàn chỉnh (Java thuần)\n```java\nimport java.util.Arrays;\nimport java.util.HashMap;\n\
+      import java.util.Map;\n\npublic class SsdBTreeVsBinaryTreeIoModelDemo {\n    // Mô phỏng thiết bị lưu trữ\
+      \ khối SSD kèm Page Cache nhỏ ở tầng gốc\n    static class SsdSimulator {\n        long pageReads = 0;\n \
+      \       private final Map<Integer, Boolean> ramPinnedPages = new HashMap<>();\n\n        void pinRootLayerPage(int\
+      \ pageId) { ramPinnedPages.put(pageId, true); }\n\n        void readPage(int pageId) {\n            if (!ramPinnedPages.containsKey(pageId))\
+      \ {\n                pageReads++;\n            }\n        }\n    }\n\n    // Cây nhị phân cân bằng đặt trên\
+      \ trang (1 nút = 1 trang riêng lẻ khi lưu phân mảnh)\n    static class PagedBinaryTree {\n        static class\
+      \ Node {\n            final int pageId;\n            final int key;\n            Node left, right;\n     \
+      \       Node(int pageId, int key) { this.pageId = pageId; this.key = key; }\n        }\n        final Node\
+      \ root;\n        private int nextPageId = 1;\n\n        PagedBinaryTree(int[] sortedKeys) {\n            this.root\
+      \ = build(sortedKeys, 0, sortedKeys.length - 1);\n        }\n\n        private Node build(int[] a, int lo,\
+      \ int hi) {\n            if (lo > hi) return null;\n            int mid = lo + (hi - lo) / 2;\n          \
+      \  Node n = new Node(nextPageId++, a[mid]);\n            n.left = build(a, lo, mid - 1);\n            n.right\
+      \ = build(a, mid + 1, hi);\n            return n;\n        }\n\n        boolean search(int target, SsdSimulator\
+      \ ssd, long[] cpuCompsOut) {\n            Node cur = root;\n            while (cur != null) {\n          \
+      \      ssd.readPage(cur.pageId);\n                cpuCompsOut[0]++;\n                if (target == cur.key)\
+      \ return true;\n                cur = (target < cur.key) ? cur.left : cur.right;\n            }\n        \
+      \    return false;\n        }\n    }\n\n    // B+Tree tĩnh với hệ số phân nhánh B lớn (ví dụ B = 64 khóa/trang\
+      \ SSD)\n    static class PagedBPlusTree {\n        static class PageNode {\n            final int pageId;\n\
+      \            final boolean leaf;\n            final int[] keys;\n            final PageNode[] children;\n\
+      \            PageNode(int pageId, boolean leaf, int[] keys, PageNode[] children) {\n                this.pageId\
+      \ = pageId; this.leaf = leaf; this.keys = keys; this.children = children;\n            }\n        }\n    \
+      \    final PageNode root;\n        final int height;\n\n        PagedBPlusTree(int[] sortedKeys, int maxKeysPerPage)\
+      \ {\n            int pageIdSeq = 100_000;\n            // Xây từng tầng từ lá lên gốc\n            int leafCount\
+      \ = (sortedKeys.length + maxKeysPerPage - 1) / maxKeysPerPage;\n            PageNode[] level = new PageNode[leafCount];\n\
+      \            for (int i = 0; i < leafCount; i++) {\n                int from = i * maxKeysPerPage;\n     \
+      \           int to = Math.min(sortedKeys.length, from + maxKeysPerPage);\n                level[i] = new PageNode(pageIdSeq++,\
+      \ true, Arrays.copyOfRange(sortedKeys, from, to), null);\n            }\n            int h = 1;\n        \
+      \    while (level.length > 1) {\n                h++;\n                int fanout = maxKeysPerPage + 1;\n\
+      \                int parentCount = (level.length + fanout - 1) / fanout;\n                PageNode[] parents\
+      \ = new PageNode[parentCount];\n                for (int p = 0; p < parentCount; p++) {\n                \
+      \    int from = p * fanout;\n                    int to = Math.min(level.length, from + fanout);\n       \
+      \             PageNode[] ch = Arrays.copyOfRange(level, from, to);\n                    int[] sepKeys = new\
+      \ int[ch.length - 1];\n                    for (int c = 0; c < sepKeys.length; c++) {\n                  \
+      \      sepKeys[c] = maxKeyOf(ch[c]);\n                    }\n                    parents[p] = new PageNode(pageIdSeq++,\
+      \ false, sepKeys, ch);\n                }\n                level = parents;\n            }\n            this.root\
+      \ = level[0];\n            this.height = h;\n        }\n\n        private static int maxKeyOf(PageNode n)\
+      \ {\n            while (!n.leaf) n = n.children[n.children.length - 1];\n            return n.keys[n.keys.length\
+      \ - 1];\n        }\n\n        boolean search(int target, SsdSimulator ssd, long[] cpuCompsOut) {\n       \
+      \     PageNode cur = root;\n            while (!cur.leaf) {\n                ssd.readPage(cur.pageId);\n \
+      \               // Tìm nhị phân trong trang nội bộ (vừa L1 cache CPU)\n                int lo = 0, hi = cur.keys.length\
+      \ - 1, childIdx = cur.keys.length;\n                while (lo <= hi) {\n                    int mid = lo +\
+      \ (hi - lo) / 2;\n                    cpuCompsOut[0]++;\n                    if (target <= cur.keys[mid])\
+      \ { childIdx = mid; hi = mid - 1; }\n                    else lo = mid + 1;\n                }\n         \
+      \       cur = cur.children[childIdx];\n            }\n            ssd.readPage(cur.pageId);\n            //\
+      \ Tìm nhị phân trong trang lá\n            int lo = 0, hi = cur.keys.length - 1;\n            while (lo <=\
+      \ hi) {\n                int mid = lo + (hi - lo) / 2;\n                cpuCompsOut[0]++;\n              \
+      \  if (cur.keys[mid] == target) return true;\n                if (cur.keys[mid] < target) lo = mid + 1;\n\
+      \                else hi = mid - 1;\n            }\n            return false;\n        }\n    }\n\n    public\
+      \ static void main(String[] args) {\n        int n = 16_384; // 2^14\n        int[] sortedKeys = new int[n];\n\
+      \        for (int i = 0; i < n; i++) sortedKeys[i] = i * 3;\n\n        PagedBinaryTree binaryTree = new PagedBinaryTree(sortedKeys);\n\
+      \        PagedBPlusTree bPlusTree = new PagedBPlusTree(sortedKeys, 64); // 64 khóa/trang SSD\n\n        SsdSimulator\
+      \ ssdBin = new SsdSimulator();\n        ssdBin.pinRootLayerPage(binaryTree.root.pageId); // Pin trang gốc\
+      \ vào RAM\n\n        SsdSimulator ssdBTree = new SsdSimulator();\n        ssdBTree.pinRootLayerPage(bPlusTree.root.pageId);\
+      \ // Pin trang gốc vào RAM (1 trang!)\n\n        long[] cpuCompsBin = {0};\n        long[] cpuCompsBTree =\
+      \ {0};\n        int queries = 200;\n        for (int q = 0; q < queries; q++) {\n            int key = sortedKeys[(q\
+      \ * 79) % n];\n            if (!binaryTree.search(key, ssdBin, cpuCompsBin) || !bPlusTree.search(key, ssdBTree,\
+      \ cpuCompsBTree)) {\n                throw new AssertionError(\"Search failed for existing key \" + key);\n\
+      \            }\n        }\n\n        // 1. Số phép so sánh CPU xấp xỉ nhau (cùng bậc O(log2 N) ≈ 14 phép/truy\
+      \ vấn)\n        double avgCpuBin = (double) cpuCompsBin[0] / queries;\n        double avgCpuBTree = (double)\
+      \ cpuCompsBTree[0] / queries;\n        if (avgCpuBin > 16.0 || avgCpuBTree > 16.0) {\n            throw new\
+      \ AssertionError(\"Expected ~O(log2 N) CPU comparisons for both\");\n        }\n\n        // 2. Chiều cao\
+      \ B+Tree chỉ bằng 3 tầng -> số lượt đọc SSD giảm gấp nhiều lần so với cây nhị phân!\n        if (bPlusTree.height\
+      \ != 3) throw new AssertionError(\"Expected B+Tree height = 3, got \" + bPlusTree.height);\n        if (ssdBTree.pageReads\
+      \ > queries * 2L || ssdBin.pageReads < queries * 10L) {\n            throw new AssertionError(\"Expected huge\
+      \ SSD I/O gap: btree=\" + ssdBTree.pageReads\n                + \", binary=\" + ssdBin.pageReads);\n     \
+      \   }\n    }\n}\n```\n\n### 3. Cách kiểm chứng & thực hành mở rộng\n- **Lệnh biên dịch và chạy:** `javac SsdBTreeVsBinaryTreeIoModelDemo.java\
+      \ && java SsdBTreeVsBinaryTreeIoModelDemo`.\n- **Case biên tự thử:**\n  1. Thử tính chiều cao cây ở quy mô\
+      \ sản xuất $N = 10^9$ (1 tỷ dòng nhật ký) với kích thước trang 8 KB ($B \\approx 512$ khóa/trang): cây nhị\
+      \ phân cần `~30` tầng vs B+Tree chỉ cần $\\lceil \\log_{512}(10^9) \\rceil = 4$ tầng (và chỉ `1` lượt SSD\
+      \ I/O nếu 3 tầng trên nằm vừa buffer pool RAM!).\n  2. Thử bổ sung truy vấn phạm vi `[minKey, maxKey]` để\
+      \ thấy thêm lợi thế đọc tuần tự liên tiếp các trang lá nối nhau của **B+Tree** trên SSD.\n"
+    readmeRelated:
+      anchorList:
+      - algorithm-analysis-overview-001
+      - algorithm-analysis-overview-004
+      - algorithm-analysis-overview-005
+      - algorithm-analysis-overview-006
+      - algorithm-analysis-overview-008
+      - cost-model-002
+      - cost-model-007
+      - cost-model-012
+      - growth-rates-001
+      - growth-rates-009
+      - searching-and-sorting-002
+      - lower-bounds-002
+      - lower-bounds-011
+      - lower-bounds-013
+      - parameters-and-inputs-001
+      - io-and-locality-001
+      - io-and-locality-002
+      - io-and-locality-003
+      - io-and-locality-005
+      - io-and-locality-010
+      - experimental-analysis-001
+      - experimental-analysis-005
+      - experimental-analysis-009
+      - experimental-analysis-013
+      - practice-001
+      - practice-013

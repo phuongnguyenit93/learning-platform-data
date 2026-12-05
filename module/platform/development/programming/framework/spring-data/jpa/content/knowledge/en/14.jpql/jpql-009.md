@@ -1,4 +1,4 @@
-# DISTINCT, Null Values, and Duplicate Results from Joins in JPQL
+# DISTINCT, null handling, and join-induced duplicates
 
 JPQL queries entities and Java attributes through the persistence model. When an entity is JOINed with a collection, a single row on the root entity side can match multiple related rows. Consequently, the same root entity can appear multiple times in the query results. JPQL provides the **DISTINCT** keyword to eliminate duplicate results; at the same time, JPQL follows SQL's three-valued logic for **NULL**, meaning comparisons against NULL do not behave like ordinary Java equality checks.
 

@@ -447,7 +447,7 @@ Với bài toán đếm số cách, giá trị 0 thường vừa là giá trị 
 
 Nếu việc phân biệt này ảnh hưởng đến memoization, lưu thêm cờ computed. Nếu bottom-up duyệt toàn bộ bảng theo thứ tự đầy đủ, giá trị 0 có thể đủ cho phép cộng, nhưng vẫn phải bảo đảm mọi phụ thuộc đã được xử lý.
 
-false## 10. Chứng minh tính đúng đắn: đầy đủ, hợp lệ và thứ tự
+## 10. Chứng minh tính đúng đắn: đầy đủ, hợp lệ và thứ tự
 
 Một chứng minh DP đáng tin cậy nên có các phần sau.
 

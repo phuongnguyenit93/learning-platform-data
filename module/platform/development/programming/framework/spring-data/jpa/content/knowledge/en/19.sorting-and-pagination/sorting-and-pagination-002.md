@@ -1,4 +1,4 @@
-# Sort Direction, NULL Ordering, and Database Differences
+# Sort direction, null handling, and database differences
 
 Spring Data JPA lets you sort results using Sort, Pageable, derived queries, or ORDER BY in JPQL. Besides choosing ascending (ASC) or descending (DESC), a query must also determine how NULL values are handled. This is an area that easily causes differences across database management systems: the same ORDER BY clause may place NULLs first in one database and last in another.
 
