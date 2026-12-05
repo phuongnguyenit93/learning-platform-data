@@ -1,0 +1,198 @@
+refactorKnowledge:
+- location: learning-platform-data/module/platform/development/programming/language/java/version/java5
+  SERVICE_NAME: JAVA_VERSION_JAVA5
+  batch: 1
+  previousStep: '4'
+  CURRENT_STEP: '3'
+  scope: FULL
+  totalFiles: 571
+  blankFiles: 571
+  filledFiles: 0
+  note: Làm rỗng toàn bộ .md (vi + en) và đặt status ''
+- location: learning-platform-data/module/platform/development/computer-science/mathematical-foundations
+  SERVICE_NAME: COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS
+  batch: 1
+  previousStep: '3'
+  CURRENT_STEP: '3'
+  scope: FULL
+  totalFiles: 443
+  blankFiles: 443
+  filledFiles: 0
+  note: Làm rỗng toàn bộ .md (vi + en) và đặt status ''
+- location: learning-platform-data/module/platform/development/computer-science/algorithm-analysis
+  SERVICE_NAME: COMPUTER_SCIENCE_ALGORITHM_ANALYSIS
+  batch: 1
+  previousStep: '3'
+  CURRENT_STEP: '3'
+  scope: FULL
+  totalFiles: 400
+  blankFiles: 400
+  filledFiles: 0
+  note: Làm rỗng toàn bộ .md (vi + en) và đặt status ''
+- location: learning-platform-data/module/infrastructure/system/security/token-security/opaque-token
+  SERVICE_NAME: SECURITY_TOKEN_SECURITY_OPAQUE_TOKEN
+  batch: 1
+  previousStep: '4'
+  CURRENT_STEP: '3'
+  scope: FULL
+  totalFiles: 477
+  blankFiles: 477
+  filledFiles: 0
+  note: Làm rỗng toàn bộ .md (vi + en) và đặt status ''
+- location: learning-platform-data/module/infrastructure/system/security/cryptography/fundamentals
+  SERVICE_NAME: SECURITY_CRYPTOGRAPHY_FUNDAMENTALS
+  batch: 1
+  previousStep: '4'
+  CURRENT_STEP: '3'
+  scope: FULL
+  totalFiles: 438
+  blankFiles: 438
+  filledFiles: 0
+  note: Làm rỗng toàn bộ .md (vi + en) và đặt status ''
+- location: learning-platform-data/module/platform/development/programming/framework/spring-data/jpa
+  SERVICE_NAME: SPRING_DATA_JPA
+  batch: 1
+  previousStep: '6'
+  CURRENT_STEP: '3'
+  scope: PARTIAL (<10k chars OR <300 lines on vi)
+  totalFiles: 424
+  blankFiles: 38
+  filledFiles: 386
+  step6Preserved: difficult + 386 kept lessons + content/{quiz,interview,casestudy}/vi/*.yml
+  step6ClearedFields:
+  - focus
+  - problemSolved
+  - mechanism
+  - applicationValue
+  - summary
+  note: Chỉ làm rỗng 38 bài (vi + en) và xóa 5 trường mô tả STEP 6 của 38 bài đó; giữ difficult & assessment mapping (Hướng 1)
+- location: learning-platform-data/module/platform/development/programming/language/java/core/string
+  SERVICE_NAME: JAVA_STRING
+  batch: 2
+  previousStep: '6'
+  CURRENT_STEP: '3'
+  scope: FULL
+  totalFiles: 249
+  blankFiles: 249
+  filledFiles: 0
+  step6Preserved: difficult + content/{quiz,interview,casestudy}/vi/*.yml
+  step6ClearedFields:
+  - focus
+  - problemSolved
+  - mechanism
+  - applicationValue
+  - summary
+  note: Làm rỗng toàn bộ 249 bài (vi + en) và 5 trường mô tả STEP 6; giữ difficult & assessment mapping
+- location: learning-platform-data/module/platform/development/programming/language/java/core/language-basics
+  SERVICE_NAME: JAVA_LANGUAGE_BASICS
+  batch: 2
+  previousStep: '6'
+  CURRENT_STEP: '3'
+  scope: FULL
+  totalFiles: 289
+  blankFiles: 289
+  filledFiles: 0
+  step6Preserved: difficult + content/{quiz,interview,casestudy}/vi/*.yml
+  step6ClearedFields:
+  - focus
+  - problemSolved
+  - mechanism
+  - applicationValue
+  - summary
+  note: Làm rỗng toàn bộ 289 bài (vi + en) và 5 trường mô tả STEP 6; giữ difficult & assessment mapping
+- location: learning-platform-data/module/platform/development/programming/language/java/core/abstract-interface
+  SERVICE_NAME: JAVA_ABSTRACT_INTERFACE
+  batch: 2
+  previousStep: '6'
+  CURRENT_STEP: '3'
+  scope: FULL
+  totalFiles: 227
+  blankFiles: 227
+  filledFiles: 0
+  step6Preserved: difficult + content/{quiz,interview,casestudy}/vi/*.yml
+  step6ClearedFields:
+  - focus
+  - problemSolved
+  - mechanism
+  - applicationValue
+  - summary
+  note: Làm rỗng toàn bộ 227 bài (vi + en) và 5 trường mô tả STEP 6; giữ difficult & assessment mapping
+- location: learning-platform-data/module/platform/development/programming/language/java/core/date-time
+  SERVICE_NAME: JAVA_DATE_TIME
+  batch: 2
+  previousStep: '6'
+  CURRENT_STEP: '3'
+  scope: FULL
+  totalFiles: 238
+  blankFiles: 238
+  filledFiles: 0
+  step6Preserved: difficult + content/{quiz,interview,casestudy}/vi/*.yml
+  step6ClearedFields:
+  - focus
+  - problemSolved
+  - mechanism
+  - applicationValue
+  - summary
+  note: Làm rỗng toàn bộ 238 bài (vi + en) và 5 trường mô tả STEP 6; giữ difficult & assessment mapping
+- location: learning-platform-data/module/platform/development/programming/framework/spring-data/rest
+  SERVICE_NAME: SPRING_DATA_REST
+  batch: 2
+  previousStep: '6'
+  CURRENT_STEP: '3'
+  scope: FULL
+  totalFiles: 292
+  blankFiles: 292
+  filledFiles: 0
+  step6Preserved: difficult + content/{quiz,interview,casestudy}/vi/*.yml
+  step6ClearedFields:
+  - focus
+  - problemSolved
+  - mechanism
+  - applicationValue
+  - summary
+  note: Làm rỗng toàn bộ 292 bài (vi + en) và 5 trường mô tả STEP 6; giữ difficult & assessment mapping
+- location: learning-platform-data/module/platform/development/programming/framework/spring-cloud/circuit-breaker
+  SERVICE_NAME: SPRING_CLOUD_CIRCUIT_BREAKER
+  batch: 2
+  previousStep: '3'
+  CURRENT_STEP: '3'
+  scope: FULL
+  totalFiles: 237
+  blankFiles: 237
+  filledFiles: 0
+  note: Làm rỗng toàn bộ .md (vi + en) và đặt status ''
+- location: learning-platform-data/module/platform/development/programming/framework/spring-framework/concurrency
+  SERVICE_NAME: SPRING_CONCURRENCY
+  batch: 2
+  previousStep: '6'
+  CURRENT_STEP: '3'
+  scope: PARTIAL (<10k chars OR <300 lines on vi)
+  totalFiles: 166
+  blankFiles: 7
+  filledFiles: 159
+  step6Preserved: difficult + 159 kept lessons + content/{quiz,interview,casestudy}/vi/*.yml
+  step6ClearedFields:
+  - focus
+  - problemSolved
+  - mechanism
+  - applicationValue
+  - summary
+  note: Chỉ làm rỗng 7 bài (vi + en) và xóa 5 trường mô tả STEP 6 của 7 bài đó; giữ difficult & assessment mapping (Hướng 1)
+- location: learning-platform-data/module/platform/development/programming/framework/spring-boot/actuator
+  SERVICE_NAME: SPRING_BOOT_ACTUATOR
+  batch: 2
+  previousStep: '3'
+  CURRENT_STEP: '3'
+  scope: PARTIAL (<10k chars OR <300 lines on vi)
+  totalFiles: 293
+  blankFiles: 39
+  filledFiles: 254
+  note: Chỉ làm rỗng 39 bài (vi + en) và đặt status ''
+summary:
+  totalModules: 14
+  fullResetModules: 11
+  partialResetModules: 3
+  totalLessonsInScope: 4744
+  totalBlankedLessons: 3945
+  totalPreservedLessons: 799
+  generatedAt: '2026-12-05T09:00:30+07:00'
